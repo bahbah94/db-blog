@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <!-- left: 2PL -->
+  <text x="220" y="26" text-anchor="middle" font-weight="bold" fill="#555">Two-phase locking</text>
+  <rect x="40" y="60" width="210" height="190" fill="#e3f6e3" opacity="0.6"/>
+  <rect x="250" y="60" width="150" height="190" fill="#ffe9e9" opacity="0.6"/>
+  <line x1="40" y1="250" x2="40" y2="56" stroke="#777" stroke-width="2"/>
+  <line x1="40" y1="250" x2="404" y2="250" stroke="#777" stroke-width="2"/>
+  <text x="46" y="52" font-size="12" fill="#555">number of locks held</text>
+  <text x="400" y="268" text-anchor="end" font-size="12" fill="#555">time</text>
+  <polyline points="40,230 90,230 90,190 140,190 140,150 200,150 200,110 250,110 250,140 290,140 290,180 330,180 330,220 390,220" fill="none" stroke="#333" stroke-width="3"/>
+  <line x1="250" y1="60" x2="250" y2="250" stroke="#999" stroke-dasharray="5 4"/>
+  <text x="145" y="84" text-anchor="middle" font-weight="bold" fill="#2f8f4e">Growing</text>
+  <text x="325" y="84" text-anchor="middle" font-weight="bold" fill="#c0392b">Shrinking</text>
+  <text x="258" y="102" font-size="12" fill="#555">first release</text>
+  <text x="220" y="288" text-anchor="middle" font-size="12" fill="#444">Locks may be released one by one, but no new lock after the first release.</text>
+
+  <!-- right: strong strict -->
+  <text x="620" y="26" text-anchor="middle" font-weight="bold" fill="#555">Strong strict 2PL</text>
+  <rect x="440" y="60" width="310" height="190" fill="#e3f6e3" opacity="0.6"/>
+  <rect x="750" y="60" width="50" height="190" fill="#ffe9e9" opacity="0.6"/>
+  <line x1="440" y1="250" x2="440" y2="56" stroke="#777" stroke-width="2"/>
+  <line x1="440" y1="250" x2="804" y2="250" stroke="#777" stroke-width="2"/>
+  <polyline points="440,230 490,230 490,190 540,190 540,150 600,150 600,110 750,110 750,250" fill="none" stroke="#333" stroke-width="3"/>
+  <text x="545" y="84" text-anchor="middle" font-weight="bold" fill="#2f8f4e">Growing: hold everything</text>
+  <text x="742" y="150" text-anchor="end" font-size="12" fill="#c0392b" font-weight="bold">all locks released</text>
+  <text x="742" y="166" text-anchor="end" font-size="12" fill="#c0392b" font-weight="bold">at COMMIT or ABORT</text>
+  <text x="620" y="288" text-anchor="middle" font-size="12" fill="#444">Nobody sees uncommitted data, so there are no cascading aborts.</text>
+</svg>

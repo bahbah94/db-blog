@@ -1,0 +1,1921 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Randall Kharkrang">
+<meta name="dcterms.date" content="2026-12-01">
+<meta name="description" content="ACID, serializability and dependency graphs, two-phase locking and deadlocks, intention locks, optimistic concurrency control, phantoms and isolation levels, and multi-version concurrency control (version storage, garbage collection, indexes).">
+
+<title>Transactions, Concurrency Control and MVCC – Database Notes</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-56996c7b5257095e64120a8d6d543cad.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+<script src="../../site_libs/quarto-diagram/mermaid.min.js"></script>
+<script src="../../site_libs/quarto-diagram/mermaid-init.js"></script>
+<link href="../../site_libs/quarto-diagram/mermaid.css" rel="stylesheet">
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top quarto-banner">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../../index.html">
+    <span class="navbar-title">Database Notes</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../../index.html"> 
+<span class="menu-text">Home</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../about.html"> 
+<span class="menu-text">About</span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<header id="title-block-header" class="quarto-title-block default page-columns page-full">
+  <div class="quarto-title-banner page-columns page-full">
+    <div class="quarto-title column-body">
+      <h1 class="title">Transactions, Concurrency Control and MVCC</h1>
+            <p class="subtitle lead">How a database lets many transactions run at once while each one feels like it runs alone</p>
+                  <div>
+        <div class="description">
+          ACID, serializability and dependency graphs, two-phase locking and deadlocks, intention locks, optimistic concurrency control, phantoms and isolation levels, and multi-version concurrency control (version storage, garbage collection, indexes).
+        </div>
+      </div>
+                          <div class="quarto-categories">
+                <div class="quarto-category">databases</div>
+                <div class="quarto-category">transactions</div>
+                <div class="quarto-category">concurrency-control</div>
+                <div class="quarto-category">two-phase-locking</div>
+                <div class="quarto-category">occ</div>
+                <div class="quarto-category">mvcc</div>
+                <div class="quarto-category">cmu-15445</div>
+              </div>
+                  </div>
+  </div>
+    
+  
+  <div class="quarto-title-meta">
+
+      <div>
+      <div class="quarto-title-meta-heading">Author</div>
+      <div class="quarto-title-meta-contents">
+               <p>Randall Kharkrang </p>
+            </div>
+    </div>
+      
+      <div>
+      <div class="quarto-title-meta-heading">Published</div>
+      <div class="quarto-title-meta-contents">
+        <p class="date">December 1, 2026</p>
+      </div>
+    </div>
+    
+      
+    </div>
+    
+  
+  </header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#where-we-are-in-the-stack" id="toc-where-we-are-in-the-stack" class="nav-link active" data-scroll-target="#where-we-are-in-the-stack">Where we are in the stack</a></li>
+  <li><a href="#part-1-transaction-theory" id="toc-part-1-transaction-theory" class="nav-link" data-scroll-target="#part-1-transaction-theory">Part 1: Transaction theory</a>
+  <ul class="collapse">
+  <li><a href="#why-we-need-it" id="toc-why-we-need-it" class="nav-link" data-scroll-target="#why-we-need-it">Why we need it</a></li>
+  <li><a href="#the-simplest-correct-design-and-why-not-to-use-it" id="toc-the-simplest-correct-design-and-why-not-to-use-it" class="nav-link" data-scroll-target="#the-simplest-correct-design-and-why-not-to-use-it">The simplest correct design (and why not to use it)</a></li>
+  <li><a href="#vocabulary" id="toc-vocabulary" class="nav-link" data-scroll-target="#vocabulary">Vocabulary</a></li>
+  <li><a href="#acid" id="toc-acid" class="nav-link" data-scroll-target="#acid">ACID</a></li>
+  <li><a href="#what-isolation-means" id="toc-what-isolation-means" class="nav-link" data-scroll-target="#what-isolation-means">What isolation means</a>
+  <ul class="collapse">
+  <li><a href="#a-worked-example" id="toc-a-worked-example" class="nav-link" data-scroll-target="#a-worked-example">A worked example</a></li>
+  </ul></li>
+  <li><a href="#schedules-and-serializability" id="toc-schedules-and-serializability" class="nav-link" data-scroll-target="#schedules-and-serializability">Schedules and serializability</a>
+  <ul class="collapse">
+  <li><a href="#conflicting-operations" id="toc-conflicting-operations" class="nav-link" data-scroll-target="#conflicting-operations">Conflicting operations</a></li>
+  <li><a href="#conflict-serializability" id="toc-conflict-serializability" class="nav-link" data-scroll-target="#conflict-serializability">Conflict serializability</a></li>
+  <li><a href="#view-serializability-and-the-real-world" id="toc-view-serializability-and-the-real-world" class="nav-link" data-scroll-target="#view-serializability-and-the-real-world">View serializability and the real world</a></li>
+  </ul></li>
+  </ul></li>
+  <li><a href="#part-2-two-phase-locking" id="toc-part-2-two-phase-locking" class="nav-link" data-scroll-target="#part-2-two-phase-locking">Part 2: Two-phase locking</a>
+  <ul class="collapse">
+  <li><a href="#locks-versus-latches" id="toc-locks-versus-latches" class="nav-link" data-scroll-target="#locks-versus-latches">Locks versus latches</a></li>
+  <li><a href="#basic-lock-types" id="toc-basic-lock-types" class="nav-link" data-scroll-target="#basic-lock-types">Basic lock types</a></li>
+  <li><a href="#two-phase-locking-2pl" id="toc-two-phase-locking-2pl" class="nav-link" data-scroll-target="#two-phase-locking-2pl">Two-phase locking (2PL)</a>
+  <ul class="collapse">
+  <li><a href="#the-cost-of-releasing-early-cascading-aborts" id="toc-the-cost-of-releasing-early-cascading-aborts" class="nav-link" data-scroll-target="#the-cost-of-releasing-early-cascading-aborts">The cost of releasing early: cascading aborts</a></li>
+  <li><a href="#strong-strict-2pl" id="toc-strong-strict-2pl" class="nav-link" data-scroll-target="#strong-strict-2pl">Strong strict 2PL</a></li>
+  </ul></li>
+  <li><a href="#deadlocks" id="toc-deadlocks" class="nav-link" data-scroll-target="#deadlocks">Deadlocks</a>
+  <ul class="collapse">
+  <li><a href="#detection-the-waits-for-graph" id="toc-detection-the-waits-for-graph" class="nav-link" data-scroll-target="#detection-the-waits-for-graph">Detection: the waits-for graph</a></li>
+  <li><a href="#prevention-wait-die-and-wound-wait" id="toc-prevention-wait-die-and-wound-wait" class="nav-link" data-scroll-target="#prevention-wait-die-and-wound-wait">Prevention: wait-die and wound-wait</a></li>
+  </ul></li>
+  <li><a href="#lock-granularity-and-intention-locks" id="toc-lock-granularity-and-intention-locks" class="nav-link" data-scroll-target="#lock-granularity-and-intention-locks">Lock granularity and intention locks</a>
+  <ul class="collapse">
+  <li><a href="#locking-in-practice" id="toc-locking-in-practice" class="nav-link" data-scroll-target="#locking-in-practice">Locking in practice</a></li>
+  </ul></li>
+  </ul></li>
+  <li><a href="#part-3-timestamps-phantoms-and-isolation-levels" id="toc-part-3-timestamps-phantoms-and-isolation-levels" class="nav-link" data-scroll-target="#part-3-timestamps-phantoms-and-isolation-levels">Part 3: Timestamps, phantoms and isolation levels</a>
+  <ul class="collapse">
+  <li><a href="#timestamp-ordering-and-occ" id="toc-timestamp-ordering-and-occ" class="nav-link" data-scroll-target="#timestamp-ordering-and-occ">Timestamp ordering and OCC</a>
+  <ul class="collapse">
+  <li><a href="#optimistic-concurrency-control-occ" id="toc-optimistic-concurrency-control-occ" class="nav-link" data-scroll-target="#optimistic-concurrency-control-occ">Optimistic concurrency control (OCC)</a></li>
+  <li><a href="#validation" id="toc-validation" class="nav-link" data-scroll-target="#validation">Validation</a></li>
+  <li><a href="#write-phase-and-trade-offs" id="toc-write-phase-and-trade-offs" class="nav-link" data-scroll-target="#write-phase-and-trade-offs">Write phase and trade-offs</a></li>
+  </ul></li>
+  <li><a href="#the-phantom-problem" id="toc-the-phantom-problem" class="nav-link" data-scroll-target="#the-phantom-problem">The phantom problem</a>
+  <ul class="collapse">
+  <li><a href="#index-locking" id="toc-index-locking" class="nav-link" data-scroll-target="#index-locking">Index locking</a></li>
+  </ul></li>
+  <li><a href="#isolation-levels" id="toc-isolation-levels" class="nav-link" data-scroll-target="#isolation-levels">Isolation levels</a></li>
+  </ul></li>
+  <li><a href="#part-4-multi-version-concurrency-control-mvcc" id="toc-part-4-multi-version-concurrency-control-mvcc" class="nav-link" data-scroll-target="#part-4-multi-version-concurrency-control-mvcc">Part 4: Multi-version concurrency control (MVCC)</a>
+  <ul class="collapse">
+  <li><a href="#the-core-idea" id="toc-the-core-idea" class="nav-link" data-scroll-target="#the-core-idea">The core idea</a></li>
+  <li><a href="#snapshot-isolation-and-write-skew" id="toc-snapshot-isolation-and-write-skew" class="nav-link" data-scroll-target="#snapshot-isolation-and-write-skew">Snapshot isolation and write skew</a></li>
+  <li><a href="#mvcc-is-a-family-of-design-decisions" id="toc-mvcc-is-a-family-of-design-decisions" class="nav-link" data-scroll-target="#mvcc-is-a-family-of-design-decisions">MVCC is a family of design decisions</a>
+  <ul class="collapse">
+  <li><a href="#concurrency-control-protocol" id="toc-concurrency-control-protocol" class="nav-link" data-scroll-target="#concurrency-control-protocol">1. Concurrency control protocol</a></li>
+  <li><a href="#version-storage" id="toc-version-storage" class="nav-link" data-scroll-target="#version-storage">2. Version storage</a></li>
+  <li><a href="#garbage-collection" id="toc-garbage-collection" class="nav-link" data-scroll-target="#garbage-collection">3. Garbage collection</a></li>
+  <li><a href="#index-management" id="toc-index-management" class="nav-link" data-scroll-target="#index-management">4. Index management</a></li>
+  <li><a href="#deletes" id="toc-deletes" class="nav-link" data-scroll-target="#deletes">5. Deletes</a></li>
+  </ul></li>
+  <li><a href="#who-does-what" id="toc-who-does-what" class="nav-link" data-scroll-target="#who-does-what">Who does what</a></li>
+  </ul></li>
+  <li><a href="#cheat-sheet" id="toc-cheat-sheet" class="nav-link" data-scroll-target="#cheat-sheet">Cheat sheet</a>
+  <ul class="collapse">
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
+  </ul></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content quarto-banner-title-block" id="quarto-document-content" tabindex="-1">
+
+
+
+
+
+<div class="callout callout-style-simple callout-note">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Slides this post is based on:</strong> <a href="https://15445.courses.cs.cmu.edu/fall2025/slides/17-concurrencycontrol.pdf">Concurrency Control Theory</a>, <a href="https://15445.courses.cs.cmu.edu/fall2025/slides/18-twophaselocking.pdf">Two-Phase Locking</a>, <a href="https://15445.courses.cs.cmu.edu/fall2025/slides/19-timestampordering.pdf">Timestamp Ordering</a> and <a href="https://15445.courses.cs.cmu.edu/fall2025/slides/20-multiversioning.pdf">Multi-Versioning</a> from CMU 15-445/645 (Prof.&nbsp;Andy Pavlo).</p>
+<p>The ideas come from those slides. The diagrams, examples and analogies are my own, so any mistakes are mine. The post has four parts: <strong>transaction theory</strong>, <strong>locking</strong>, <strong>timestamps, phantoms and isolation levels</strong>, and <strong>multi-versioning</strong>.</p>
+</div>
+</div>
+</div>
+<section id="where-we-are-in-the-stack" class="level2">
+<h2 class="anchored" data-anchor-id="where-we-are-in-the-stack">Where we are in the stack</h2>
+<p>By now we have a database that can store pages, cache them, index them and <a href="../../posts/query-execution-optimization/index.html">run queries</a> quickly. What it cannot yet do is run <strong>many users at the same time without corrupting the data</strong>. Two components fix that:</p>
+<ul>
+<li><strong>Concurrency control</strong>: decide how the operations of simultaneous transactions may interleave. This post.</li>
+<li><strong>Recovery</strong>: survive crashes (next topic).</li>
+</ul>
+<p>Both permeate the whole design of a DBMS. They are what turns a fast data structure into something safe enough for production.</p>
+</section>
+<section id="part-1-transaction-theory" class="level1">
+<h1>Part 1: Transaction theory</h1>
+<section id="why-we-need-it" class="level2">
+<h2 class="anchored" data-anchor-id="why-we-need-it">Why we need it</h2>
+<p>Here are two ways the same bank account goes wrong. The application logic is the same each time:</p>
+<pre><code>Read(A); Check(A &gt; $25); Pay($25); A = A - $25; Write(A)</code></pre>
+<p>With one customer and a balance of $100 this is fine: the balance ends at $75. Now run <strong>two</strong> copies of it at the same time:</p>
+<div class="cell" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">sequenceDiagram
+    participant T1
+    participant DB as Database (balance $100)
+    participant T2
+    T1-&gt;&gt;DB: Read balance
+    DB--&gt;&gt;T1: $100
+    T2-&gt;&gt;DB: Read balance
+    DB--&gt;&gt;T2: $100
+    T1-&gt;&gt;DB: Write $75
+    T2-&gt;&gt;DB: Write $75
+    Note over DB: Two payments were made, but the balance only dropped by $25
+</pre>
+</div>
+<p></p><figcaption> Two concurrent payments of $25 against a $100 balance</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+<p>Both transactions checked the balance before either wrote, and the second write overwrote the first. One payment simply vanished from the books.</p>
+</section>
+<section id="the-simplest-correct-design-and-why-not-to-use-it" class="level2">
+<h2 class="anchored" data-anchor-id="the-simplest-correct-design-and-why-not-to-use-it">The simplest correct design (and why not to use it)</h2>
+<p>The slides’ <em>strawman</em>: run one transaction at a time, in arrival order. Before each one starts, copy the whole database to a new file, make changes there, and on commit overwrite the original (on failure just delete the copy). It is trivially correct, but only one transaction ever runs, and copying the database for every transaction is absurd.</p>
+<p>We want <strong>concurrent</strong> execution because it gives better utilization and throughput: while one transaction waits for disk or network, another can use the CPU, and multi-core machines can run several at once. But we also want <strong>correctness</strong> and <strong>fairness</strong>.</p>
+</section>
+<section id="vocabulary" class="level2">
+<h2 class="anchored" data-anchor-id="vocabulary">Vocabulary</h2>
+<ul>
+<li><strong>Database</strong>: a fixed set of named objects <code>A, B, C, ...</code> (for now; inserts and deletes come later in the post).</li>
+<li><strong>Transaction</strong>: a sequence of reads and writes, like <code>R(A), W(B)</code>. It starts with <code>BEGIN</code> and ends with <code>COMMIT</code> or <code>ROLLBACK</code>. This is the DBMS’s abstract view of a user program: it only cares about what is read from and written to the database.</li>
+<li><strong>Schedule</strong>: the order in which operations from several transactions actually execute.</li>
+</ul>
+</section>
+<section id="acid" class="level2">
+<h2 class="anchored" data-anchor-id="acid">ACID</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Letter</th>
+<th>Promise</th>
+<th>Typical mechanism</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>A</strong>tomicity</td>
+<td>All of a transaction’s actions happen, or none do</td>
+<td>Logging (undo), or shadow paging</td>
+</tr>
+<tr class="even">
+<td><strong>C</strong>onsistency</td>
+<td>If the database is consistent before and each transaction preserves consistency, it is consistent after</td>
+<td>Integrity constraints (keys, <code>CHECK</code>)</td>
+</tr>
+<tr class="odd">
+<td><strong>I</strong>solation</td>
+<td>Each transaction runs as if it were alone</td>
+<td><strong>Concurrency control</strong> (this post)</td>
+</tr>
+<tr class="even">
+<td><strong>D</strong>urability</td>
+<td>Once committed, changes persist</td>
+<td>Logging and redo</td>
+</tr>
+</tbody>
+</table>
+<p>Two notes on <strong>atomicity</strong>. <em>Logging</em> records every action in an ordered ledger so aborted transactions can be undone and, after a crash, the log can be replayed (think of an airplane’s black box); nearly every DBMS uses it. <em>Shadow paging</em> writes changes to copies of pages and makes them visible only on commit. It gives instant recovery but few systems use it today (CouchDB, LMDB).</p>
+<p>A note on <strong>consistency</strong>: “eventual consistency” systems let a committed transaction see stale data. That is hard for developers to reason about.</p>
+</section>
+<section id="what-isolation-means" class="level2">
+<h2 class="anchored" data-anchor-id="what-isolation-means">What isolation means</h2>
+<p>The DBMS wants to <strong>interleave</strong> operations for speed, but make it <em>appear</em> that transactions ran one at a time. A <strong>concurrency control protocol</strong> decides the interleaving. There are two families:</p>
+<ul>
+<li><strong>Pessimistic</strong>: do not let problems happen. (Locking.)</li>
+<li><strong>Optimistic</strong>: assume conflicts are rare, and deal with them after the fact. (Timestamps and validation.)</li>
+</ul>
+<section id="a-worked-example" class="level3">
+<h3 class="anchored" data-anchor-id="a-worked-example">A worked example</h3>
+<p>Both accounts <code>A</code> and <code>B</code> start with $1,000. <strong>T1</strong> transfers $100 from <code>A</code> to <code>B</code>. <strong>T2</strong> credits both accounts with 6% interest.</p>
+<p>If they ran serially, there are two possible outcomes, depending on who goes first:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Order</th>
+<th>A</th>
+<th>B</th>
+<th>A + B</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>T1 then T2</td>
+<td>954</td>
+<td>1166</td>
+<td>2120</td>
+</tr>
+<tr class="even">
+<td>T2 then T1</td>
+<td>960</td>
+<td>1160</td>
+<td>2120</td>
+</tr>
+</tbody>
+</table>
+<p>Either is fine. There is no promise that T1 goes first; just that the result is <em>equivalent to some serial order</em>. (Note that <span class="math inline">\(A + B\)</span> is <span class="math inline">\(2000 \times 1.06 = 2120\)</span> either way.)</p>
+<p>Now an interleaving that is <strong>not</strong> equivalent to either:</p>
+<div id="fig-bad" class="quarto-float quarto-figure quarto-figure-center anchored" alt="T1 subtracts 100 from A, T2 multiplies A and then B by 1.06, then T1 adds 100 to B. The result is A=954 and B=1160, which equals neither serial outcome.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-bad-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/bad-interleaving.svg" class="img-fluid figure-img" alt="T1 subtracts 100 from A, T2 multiplies A and then B by 1.06, then T1 adds 100 to B. The result is A=954 and B=1160, which equals neither serial outcome.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-bad-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: A bad interleaving of T1 and T2
+</figcaption>
+</figure>
+</div>
+<p>Everything in <a href="#fig-bad" class="quarto-xref">Figure&nbsp;1</a> is individually legal, yet the total is $2114, off by $6. We need a precise definition of “correct”.</p>
+</section>
+</section>
+<section id="schedules-and-serializability" class="level2">
+<h2 class="anchored" data-anchor-id="schedules-and-serializability">Schedules and serializability</h2>
+<ul>
+<li><strong>Serial schedule</strong>: does not interleave different transactions’ actions.</li>
+<li><strong>Equivalent schedules</strong>: for any initial database state, they have the same effect.</li>
+<li><strong>Serializable schedule</strong>: equivalent to <em>some</em> serial schedule. If each transaction preserves consistency, so does every serializable schedule.</li>
+</ul>
+<p>Serializability is less intuitive than “run them in the order they started”, but it allows more flexibility, and more flexibility means more parallelism.</p>
+<section id="conflicting-operations" class="level3">
+<h3 class="anchored" data-anchor-id="conflicting-operations">Conflicting operations</h3>
+<p>To check equivalence efficiently, the slides use the idea of <strong>conflicts</strong>. Two operations conflict if they are by <strong>different transactions</strong>, on the <strong>same object</strong>, and <strong>at least one is a write</strong>. Each type of conflict corresponds to a classic anomaly:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Conflict</th>
+<th>Anomaly</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Read-Write</td>
+<td><strong>Unrepeatable read</strong></td>
+<td>T1 reads <code>A</code> = 10, T2 writes <code>A</code> = 19 and commits, T1 reads <code>A</code> again and gets 19</td>
+</tr>
+<tr class="even">
+<td>Write-Read</td>
+<td><strong>Dirty read</strong></td>
+<td>T1 writes <code>A</code> = 12, T2 reads 12 and builds on it, T1 rolls back: T2 used a value that never officially existed</td>
+</tr>
+<tr class="odd">
+<td>Write-Write</td>
+<td><strong>Lost update</strong></td>
+<td>T1 and T2 overwrite each other’s uncommitted writes, so one is silently lost</td>
+</tr>
+<tr class="even">
+<td>Scan-Write</td>
+<td><strong>Phantom</strong></td>
+<td>T1 scans a range twice and T2 inserts a row into it in between</td>
+</tr>
+<tr class="odd">
+<td>Read-Write</td>
+<td><strong>Write skew</strong></td>
+<td>Two transactions each read overlapping data and write <em>different</em> objects (covered in the MVCC part)</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="conflict-serializability" class="level3">
+<h3 class="anchored" data-anchor-id="conflict-serializability">Conflict serializability</h3>
+<p>Two schedules are <strong>conflict equivalent</strong> if they have the same actions of the same transactions, and every pair of conflicting actions is ordered the same way. A schedule is <strong>conflict serializable</strong> if it is conflict equivalent to a serial schedule. The intuition: you can turn it into a serial schedule just by <strong>swapping adjacent, non-conflicting operations</strong> of different transactions.</p>
+<p>There is a neat test for it: the <strong>dependency graph</strong> (also called a precedence graph).</p>
+<ul>
+<li>One node per transaction.</li>
+<li>An edge <span class="math inline">\(T_i \to T_j\)</span> if an operation of <span class="math inline">\(T_i\)</span> conflicts with a <em>later</em> operation of <span class="math inline">\(T_j\)</span>.</li>
+<li>The schedule is conflict serializable <strong>if and only if the graph has no cycle</strong>.</li>
+</ul>
+<div id="fig-dep" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Left: T1 and T2 with an edge on A from T1 to T2 and an edge on B from T2 to T1, forming a cycle. Right: T2 to T1 on B, T1 to T3 on A, no cycle.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-dep-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/dependency-graphs.svg" class="img-fluid figure-img" alt="Left: T1 and T2 with an edge on A from T1 to T2 and an edge on B from T2 to T1, forming a cycle. Right: T2 to T1 on B, T1 to T3 on A, no cycle.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-dep-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Dependency graphs: a cycle versus an acyclic graph
+</figcaption>
+</figure>
+</div>
+<p>In the bad schedule from earlier, T1 touches <code>A</code> before T2 does (edge <span class="math inline">\(T_1 \to T_2\)</span>), but T2 touches <code>B</code> before T1 does (edge <span class="math inline">\(T_2 \to T_1\)</span>). The <strong>cycle reveals the problem</strong>: each needs the other to go first. The right-hand graph is acyclic, and any topological order of it (here T2, T1, T3) is an equivalent serial order. Notice that T3 should come after T2 even if it started earlier: serial order is not start order.</p>
+</section>
+<section id="view-serializability-and-the-real-world" class="level3">
+<h3 class="anchored" data-anchor-id="view-serializability-and-the-real-world">View serializability and the real world</h3>
+<p><strong>View serializability</strong> is a broader definition: two schedules are <em>view equivalent</em> if the same transactions read the same initial values, read values written by the same transactions, and perform the same final writes. It allows all conflict serializable schedules <em>plus</em> some with “blind writes” (writes without reading first). But there is <strong>no efficient way to enforce it</strong>, and no DBMS does. In practice, “serializable” means <strong>conflict serializable</strong>.</p>
+<p>Even that is conservative. A DBMS does not understand what the operations <em>mean</em>. For example, in an “inconsistent analysis” schedule where T2 sums two balances while T1 is moving money, the cycle is real; but if the application only wanted to count how many accounts are non-negative, the result would be fine anyway. The DBMS cannot know that, so it must reject the schedule.</p>
+<div id="fig-universe" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Nested ellipses: all schedules contain view serializable, which contains conflict serializable, which contains no cascading aborts, which contains strong strict 2PL, which contains serial.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-universe-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/schedule-universe.svg" class="img-fluid figure-img" alt="Nested ellipses: all schedules contain view serializable, which contains conflict serializable, which contains no cascading aborts, which contains strong strict 2PL, which contains serial.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-universe-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: The universe of schedules
+</figcaption>
+</figure>
+</div>
+<p><a href="#fig-universe" class="quarto-xref">Figure&nbsp;3</a> is a map for the rest of the post: each protocol below picks a subset of schedules that it will allow, ideally as large as possible while staying inside the <em>conflict serializable</em> region.</p>
+</section>
+</section>
+</section>
+<section id="part-2-two-phase-locking" class="level1">
+<h1>Part 2: Two-phase locking</h1>
+<p>The theory above <em>checks</em> a complete schedule. A real system needs to <strong>generate</strong> correct schedules on the fly, without knowing what each transaction will do next. The pessimistic answer is to use <strong>locks</strong>.</p>
+<section id="locks-versus-latches" class="level2">
+<h2 class="anchored" data-anchor-id="locks-versus-latches">Locks versus latches</h2>
+<p>These two get confused, so here is the contrast:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th></th>
+<th>Locks</th>
+<th>Latches</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Separate…</td>
+<td>Transactions</td>
+<td>Workers (threads, processes)</td>
+</tr>
+<tr class="even">
+<td>Protect…</td>
+<td>Database contents</td>
+<td>In-memory data structures</td>
+</tr>
+<tr class="odd">
+<td>During…</td>
+<td>Entire transactions</td>
+<td>Critical sections</td>
+</tr>
+<tr class="even">
+<td>Modes</td>
+<td>Shared, Exclusive, Update, Intention</td>
+<td>Read, Write</td>
+</tr>
+<tr class="odd">
+<td>Deadlocks</td>
+<td>Detected and resolved</td>
+<td>Avoided by coding discipline</td>
+</tr>
+<tr class="even">
+<td>Kept in</td>
+<td>The lock manager</td>
+<td>The protected data structure</td>
+</tr>
+</tbody>
+</table>
+<p>This post is about <strong>locks</strong>.</p>
+</section>
+<section id="basic-lock-types" class="level2">
+<h2 class="anchored" data-anchor-id="basic-lock-types">Basic lock types</h2>
+<ul>
+<li><strong>S-lock (shared)</strong> for reads: many transactions can hold one at the same time.</li>
+<li><strong>X-lock (exclusive)</strong> for writes: only one holder, and no one else can hold anything.</li>
+</ul>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Held &nbsp;Requested</th>
+<th>S</th>
+<th>X</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>S</strong></td>
+<td>compatible</td>
+<td>conflict</td>
+</tr>
+<tr class="even">
+<td><strong>X</strong></td>
+<td>conflict</td>
+<td>conflict</td>
+</tr>
+</tbody>
+</table>
+<p>A central <strong>lock manager</strong> keeps a lock table of who holds and who waits for what. Transactions request locks (or upgrades), the manager grants or blocks, and transactions release locks.</p>
+<p>Locks alone are not enough. If T1 simply locks <code>A</code>, writes, and <strong>unlocks immediately</strong>, another transaction can sneak in between T1’s accesses to <code>A</code> and <code>B</code>: the same problem as before. We need a <em>protocol</em> for when to lock and unlock.</p>
+</section>
+<section id="two-phase-locking-2pl" class="level2">
+<h2 class="anchored" data-anchor-id="two-phase-locking-2pl">Two-phase locking (2PL)</h2>
+<p>2PL is a protocol that decides at runtime whether a transaction can access an object, with no advance knowledge of the transaction’s queries. It has two phases:</p>
+<ol type="1">
+<li><strong>Growing</strong>: the transaction acquires locks it needs; the lock manager grants or denies each.</li>
+<li><strong>Shrinking</strong>: the transaction may only release locks. As soon as it releases its first lock, it can <strong>never acquire another</strong>.</li>
+</ol>
+<p>2PL on its own is enough to guarantee conflict serializability, because it produces schedules whose dependency graph is acyclic. (Intuition, my own: the “lock point” where a transaction holds all its locks gives a natural serial order.)</p>
+<section id="the-cost-of-releasing-early-cascading-aborts" class="level3">
+<h3 class="anchored" data-anchor-id="the-cost-of-releasing-early-cascading-aborts">The cost of releasing early: cascading aborts</h3>
+<p>Plain 2PL allows T1 to release a lock on <code>A</code> and later abort, after T2 has already read or written <code>A</code>. Then T2 depends on data that <strong>never officially existed</strong>, so the DBMS has to abort T2 too, and anything that depended on T2, and so on. This is a <strong>cascading abort</strong>, and all that work is wasted. It also means T1’s information must not “leak” to the outside world.</p>
+</section>
+<section id="strong-strict-2pl" class="level3">
+<h3 class="anchored" data-anchor-id="strong-strict-2pl">Strong strict 2PL</h3>
+<p>The fix: <strong>hold all locks until the transaction ends</strong>, then release them at once at commit or abort.</p>
+<div id="fig-2pl" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Two charts of the number of locks over time. Plain 2PL rises and then falls stepwise. Strong strict 2PL rises and then drops to zero at commit.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-2pl-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/two-phase-locking.svg" class="img-fluid figure-img" alt="Two charts of the number of locks over time. Plain 2PL rises and then falls stepwise. Strong strict 2PL rises and then drops to zero at commit.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-2pl-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Plain 2PL releases locks gradually; strong strict 2PL releases them all at the end
+</figcaption>
+</figure>
+</div>
+<p>A schedule is <strong>strict</strong> if a value written by a transaction is not read or overwritten by others until that transaction finishes. Advantages: <strong>no cascading aborts</strong>, and to undo an aborted transaction the DBMS just restores the original values of the tuples it changed. The price: it is stricter than some applications need, so it limits concurrency. Most systems prefer correctness over performance.</p>
+<p>An example with <code>A = B = 1000</code>. T1 moves $100 from <code>A</code> to <code>B</code>; T2 reads both and returns <code>A + B</code>:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Variant</th>
+<th>What happens</th>
+<th>T2 returns</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>No 2PL</strong> (T1 unlocks <code>A</code> right after writing it)</td>
+<td>T2 reads the new <code>A</code> = 900 and the old <code>B</code> = 1000</td>
+<td><strong>1900</strong>, wrong</td>
+</tr>
+<tr class="even">
+<td><strong>2PL</strong></td>
+<td>T2 has to wait for T1’s lock on <code>B</code> before it can finish reading</td>
+<td>2000</td>
+</tr>
+<tr class="odd">
+<td><strong>Strong strict 2PL</strong></td>
+<td>Same, with locks released at the end</td>
+<td>2000</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="deadlocks" class="level2">
+<h2 class="anchored" data-anchor-id="deadlocks">Deadlocks</h2>
+<p>Locks cause a new problem: transactions can wait for each other forever.</p>
+<pre><code>T1: X-LOCK(A); ... wants X-LOCK(B)
+T2: S-LOCK(B); ... wants S-LOCK(A)</code></pre>
+<p>T1 holds <code>A</code> and waits for <code>B</code>; T2 holds <code>B</code> and waits for <code>A</code>. A <strong>deadlock</strong> is a cycle of transactions waiting for locks held by each other. There are two approaches: detect and fix, or prevent.</p>
+<section id="detection-the-waits-for-graph" class="level3">
+<h3 class="anchored" data-anchor-id="detection-the-waits-for-graph">Detection: the waits-for graph</h3>
+<p>The DBMS keeps a <strong>waits-for graph</strong>: nodes are transactions, with an edge <span class="math inline">\(T_i \to T_j\)</span> if <span class="math inline">\(T_i\)</span> is waiting for a lock held by <span class="math inline">\(T_j\)</span>. It periodically looks for cycles. With three transactions T1 (<code>S(A)</code>, then <code>S(B)</code>), T2 (<code>X(B)</code>, then <code>X(C)</code>) and T3 (<code>S(C)</code>, then <code>X(A)</code>), interleaved so that each gets its first lock, the graph is:</p>
+<div class="cell" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart LR
+    T1 --&gt;|waits for B| T2
+    T2 --&gt;|waits for C| T3
+    T3 --&gt;|waits for A| T1
+</pre>
+</div>
+<p></p><figcaption> A waits-for graph with a cycle: a deadlock</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+<p>When a cycle appears, the DBMS picks a <strong>victim</strong> and aborts (or restarts) it. This trades off <em>how often you look</em> against <em>how long transactions sit stuck</em>. Victim selection can consider:</p>
+<ul>
+<li>the transaction’s age (lowest timestamp),</li>
+<li>how much progress it made (queries executed),</li>
+<li>how many items it has locked,</li>
+<li>how many other transactions would have to be rolled back with it,</li>
+<li>and how many times it has been restarted already, to prevent starvation.</li>
+</ul>
+<p>The rollback can be <strong>complete</strong> (abort and tell the application) or <strong>partial</strong> (to a savepoint, then re-execute the undone queries).</p>
+</section>
+<section id="prevention-wait-die-and-wound-wait" class="level3">
+<h3 class="anchored" data-anchor-id="prevention-wait-die-and-wound-wait">Prevention: wait-die and wound-wait</h3>
+<p>Instead of detecting cycles, never allow them. Give each transaction a timestamp when it starts, and treat <strong>older as higher priority</strong>. When a transaction requests a lock held by another:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Scheme</th>
+<th>If requester has higher priority (is older)</th>
+<th>If requester has lower priority (is younger)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Wait-Die</strong> (“old waits for young”)</td>
+<td>Requester <strong>waits</strong></td>
+<td>Requester <strong>aborts</strong> (“dies”)</td>
+</tr>
+<tr class="even">
+<td><strong>Wound-Wait</strong> (“young waits for old”)</td>
+<td>Requester <strong>aborts the holder</strong> (“wounds” it), which releases the lock</td>
+<td>Requester <strong>waits</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Why no deadlocks? In each scheme waits only ever go in <strong>one direction</strong> (older to younger, or younger to older), so a cycle is impossible. When an aborted transaction restarts it <strong>keeps its original timestamp</strong>, so it eventually becomes the oldest and cannot be starved forever.</p>
+</section>
+</section>
+<section id="lock-granularity-and-intention-locks" class="level2">
+<h2 class="anchored" data-anchor-id="lock-granularity-and-intention-locks">Lock granularity and intention locks</h2>
+<p>So far one object means one lock. If a transaction wants to update a billion tuples, it needs a billion locks, and acquiring a lock is costlier than a latch even when it is free. The DBMS can lock at several <strong>granularities</strong>: attribute, tuple, page, table, database. There is a trade-off: fewer, bigger locks mean less overhead but less parallelism; more, smaller locks mean more parallelism but more overhead. Tuple locks are very common, table locks common, attribute locks rare.</p>
+<p>The problem with multiple levels: if T1 wants to lock one tuple and T2 wants to lock the whole table, how does T2 know there is a conflict without checking every tuple? The answer is <strong>intention locks</strong>, set on the <em>ancestors</em>:</p>
+<ul>
+<li><strong>IS</strong> (intention-shared): somewhere below, I will take S locks.</li>
+<li><strong>IX</strong> (intention-exclusive): somewhere below, I will take X locks.</li>
+<li><strong>SIX</strong> (shared + intention-exclusive): the subtree is locked in S mode, and I will take X locks lower down. (A scan that updates a few rows.)</li>
+</ul>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Held &nbsp;Wanted</th>
+<th>IS</th>
+<th>IX</th>
+<th>S</th>
+<th>SIX</th>
+<th>X</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>IS</strong></td>
+<td>ok</td>
+<td>ok</td>
+<td>ok</td>
+<td>ok</td>
+<td>conflict</td>
+</tr>
+<tr class="even">
+<td><strong>IX</strong></td>
+<td>ok</td>
+<td>ok</td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+</tr>
+<tr class="odd">
+<td><strong>S</strong></td>
+<td>ok</td>
+<td>conflict</td>
+<td>ok</td>
+<td>conflict</td>
+<td>conflict</td>
+</tr>
+<tr class="even">
+<td><strong>SIX</strong></td>
+<td>ok</td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+</tr>
+<tr class="odd">
+<td><strong>X</strong></td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+<td>conflict</td>
+</tr>
+</tbody>
+</table>
+<p>The protocol: take locks from the <strong>top down</strong>. To get S or IS on a node, you must hold at least IS on its parent. To get X, IX or SIX on a node, you must hold at least IX on its parent.</p>
+<div id="fig-intent" class="quarto-float quarto-figure quarto-figure-center anchored" alt="A tree from Database to Table R to tuples. T1 holds IS on the table and S on tuple 1. T2 holds IX on the table and X on tuple 2.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-intent-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/lock-hierarchy.svg" class="img-fluid figure-img" alt="A tree from Database to Table R to tuples. T1 holds IS on the table and S on tuple 1. T2 holds IX on the table and X on tuple 2.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-intent-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Intention locks on a table and its tuples
+</figcaption>
+</figure>
+</div>
+<p>A second example with three concurrent transactions on table <code>R</code>:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Transaction</th>
+<th>What it does</th>
+<th>Locks</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>T1</td>
+<td>Scan all of <code>R</code> and update one tuple</td>
+<td><strong>SIX</strong> on <code>R</code>, <strong>X</strong> on the updated tuple</td>
+</tr>
+<tr class="even">
+<td>T2</td>
+<td>Read one tuple</td>
+<td><strong>IS</strong> on <code>R</code>, <strong>S</strong> on the tuple</td>
+</tr>
+<tr class="odd">
+<td>T3</td>
+<td>Scan all of <code>R</code></td>
+<td><strong>S</strong> on <code>R</code></td>
+</tr>
+</tbody>
+</table>
+<p>T2’s IS is compatible with T1’s SIX, so T2 proceeds. T3’s S on the table conflicts with T1’s SIX, so T3 <strong>waits</strong> until T1 finishes.</p>
+<p>If a transaction accumulates too many fine-grained locks, the DBMS can use <strong>lock escalation</strong>: automatically trade them for one coarser lock, which cuts the lock manager’s workload.</p>
+<section id="locking-in-practice" class="level3">
+<h3 class="anchored" data-anchor-id="locking-in-practice">Locking in practice</h3>
+<p>Applications rarely take locks manually, but they can give hints:</p>
+<ul>
+<li><code>SELECT ... FOR UPDATE</code> reads and takes an exclusive lock on the matching tuples (shared variants: <code>FOR SHARE</code> in Postgres, <code>LOCK IN SHARE MODE</code> in MySQL). Useful when you read a row and plan to update it.</li>
+<li><code>SELECT ... SKIP LOCKED</code> ignores tuples locked by others, which is handy for using a table as a <strong>job queue</strong>.</li>
+</ul>
+</section>
+</section>
+</section>
+<section id="part-3-timestamps-phantoms-and-isolation-levels" class="level1">
+<h1>Part 3: Timestamps, phantoms and isolation levels</h1>
+<section id="timestamp-ordering-and-occ" class="level2">
+<h2 class="anchored" data-anchor-id="timestamp-ordering-and-occ">Timestamp ordering and OCC</h2>
+<p>2PL is pessimistic: every access pays for a lock. If conflicts are <strong>rare</strong> and transactions are short, that overhead is wasted. <strong>Timestamp ordering (T/O)</strong> protocols use timestamps instead. Each transaction gets a unique, monotonically increasing timestamp <span class="math inline">\(TS(T_i)\)</span>, and if <span class="math inline">\(TS(T_i) &lt; TS(T_j)\)</span> the execution must be equivalent to the serial schedule where <span class="math inline">\(T_i\)</span> comes first. Timestamps can come from a wall clock, a logical counter, or a hybrid. Objects carry extra fields recording the timestamps of the transactions that last touched them.</p>
+<section id="optimistic-concurrency-control-occ" class="level3">
+<h3 class="anchored" data-anchor-id="optimistic-concurrency-control-occ">Optimistic concurrency control (OCC)</h3>
+<p>OCC gives each transaction a <strong>private workspace</strong> and checks for conflicts only at commit.</p>
+<div id="fig-occ" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Three boxes: read, validate, write. Below, arrows between the shared database and a private workspace show objects copied in and changes installed on commit.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-occ-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/occ-phases.svg" class="img-fluid figure-img" alt="Three boxes: read, validate, write. Below, arrows between the shared database and a private workspace show objects copied in and changes installed on commit.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-occ-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;6: The three OCC phases
+</figcaption>
+</figure>
+</div>
+<ol type="1">
+<li><strong>Read phase</strong>: track read/write sets; copy every tuple accessed into the workspace (this also gives repeatable reads), and apply writes there.</li>
+<li><strong>Validation phase</strong>: when the transaction commits, assign it a timestamp and check whether it conflicts with other transactions.</li>
+<li><strong>Write phase</strong>: if validation succeeds, install the write set into the global database (setting the write timestamp <code>W-TS</code>); otherwise <strong>abort</strong>.</li>
+</ol>
+<p>A small example, following the slides: <code>A = 123</code> with <code>W-TS = 0</code>. T1 reads <code>A</code> and writes <code>456</code> in its workspace; T2 reads <code>A</code> and only reads. T2 validates first and gets timestamp 1 (nothing to install). T1 then validates, gets timestamp 2, and installs <code>A = 456</code> with <code>W-TS = 2</code>. T2 logically came before T1, and everything is consistent.</p>
+</section>
+<section id="validation" class="level3">
+<h3 class="anchored" data-anchor-id="validation">Validation</h3>
+<p>Validation must guarantee that only serializable schedules are allowed. Two flavours:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Check against</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Backward validation</strong></td>
+<td>transactions that have <strong>already committed</strong></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><strong>Forward validation</strong></td>
+<td><strong>active</strong> transactions that have not committed yet</td>
+<td>The one worked through below</td>
+</tr>
+</tbody>
+</table>
+<p>For <strong>forward validation</strong>, T1 (timestamp lower than T2’s) is committing, and one of three conditions must hold for every active T2:</p>
+<ol type="1">
+<li><strong>T1 finishes its whole write phase before T2 starts its read phase.</strong> They do not overlap at all: it is just a serial order.</li>
+<li><strong>T1 finishes its write phase before T2 starts its write phase, and <span class="math inline">\(WriteSet(T_1) \cap ReadSet(T_2) = \emptyset\)</span>.</strong> T1 did not change anything T2 read.</li>
+<li><strong>T1 finishes its read phase before T2 finishes its read phase, and T1’s write set overlaps neither T2’s read set nor T2’s write set:</strong> <span class="math inline">\(WriteSet(T_1) \cap ReadSet(T_2) = \emptyset\)</span> and <span class="math inline">\(WriteSet(T_1) \cap WriteSet(T_2) = \emptyset\)</span>.</li>
+</ol>
+<p>(The slides show a subtle case-2 example: when T1 reads and writes <code>A</code> and T2 reads <code>A</code>, T1 must abort <em>even though T2 has not modified the database yet</em>, because T2 read an object T1 wants to change. If T2 had already finished first, T1 is fine, since T2 commits logically before T1.)</p>
+</section>
+<section id="write-phase-and-trade-offs" class="level3">
+<h3 class="anchored" data-anchor-id="write-phase-and-trade-offs">Write phase and trade-offs</h3>
+<p>To install changes you can use <strong>serial commits</strong> (a global latch lets one transaction be in validation/write at a time) or <strong>parallel commits</strong> (fine-grained latches taken in key order to avoid deadlocks).</p>
+<p>OCC shines when conflicts are rare: all transactions are read-only (the ideal), or they touch disjoint data. Its downsides: copying data into workspaces is expensive; validation/write can become a bottleneck; and <strong>aborts are more wasteful than in 2PL</strong>, since they only happen after the work is done.</p>
+</section>
+</section>
+<section id="the-phantom-problem" class="level2">
+<h2 class="anchored" data-anchor-id="the-phantom-problem">The phantom problem</h2>
+<p>So far we assumed a fixed set of objects. Real transactions insert and delete. Consider:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode sql code-with-copy"><code class="sourceCode sql"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- T1</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span> <span class="fu">COUNT</span>(<span class="op">*</span>) <span class="kw">FROM</span> people <span class="kw">WHERE</span> status <span class="op">=</span> <span class="st">'paid'</span>;   <span class="co">-- returns 99</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="co">-- T2 (in between)</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">INSERT</span> <span class="kw">INTO</span> people <span class="kw">VALUES</span> (<span class="dv">101</span>, <span class="st">'DJCache'</span>, <span class="st">'paid'</span>);  <span class="co">-- commits</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">-- T1 again</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="kw">SELECT</span> <span class="fu">COUNT</span>(<span class="op">*</span>) <span class="kw">FROM</span> people <span class="kw">WHERE</span> status <span class="op">=</span> <span class="st">'paid'</span>;   <span class="co">-- returns 100</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>T1 locked the 99 rows that <strong>existed</strong>, not the 100th that <strong>did not exist yet</strong>. This is a <strong>phantom read</strong>: a transaction re-scans a range and finds new or missing rows. Conflict serializability on individual objects only guarantees serializability if the set of objects is fixed.</p>
+<p>There are four ways to deal with it:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Approach</th>
+<th>Idea</th>
+<th>How common</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Lock everything</strong></td>
+<td>Lock the whole table or every page</td>
+<td>Common</td>
+</tr>
+<tr class="even">
+<td><strong>Re-execute scans</strong></td>
+<td>Remember each query’s <code>WHERE</code> clause; at commit, re-run the scan and compare</td>
+<td>Rare</td>
+</tr>
+<tr class="odd">
+<td><strong>Predicate locking</strong></td>
+<td>Lock the <em>predicate</em> (<code>status = 'paid'</code>) in S mode for reads and X mode for writes; conflicts if predicates overlap. Proposed in System R</td>
+<td>Rare</td>
+</tr>
+<tr class="even">
+<td><strong>Index locking</strong></td>
+<td>Lock key ranges in an index (a practical special case of predicate locking)</td>
+<td>Less common than lock-everything, but the usual precise approach</td>
+</tr>
+</tbody>
+</table>
+<section id="index-locking" class="level3">
+<h3 class="anchored" data-anchor-id="index-locking">Index locking</h3>
+<p>If there is an index on <code>status</code>, the transaction locks the index range containing <code>'paid'</code>. If no such key exists, it locks the place where one <strong>would be</strong>. There are several granularities:</p>
+<div id="fig-range" class="quarto-float quarto-figure quarto-figure-center anchored" alt="A leaf with keys 10, 12, 14, 16 and gaps between them. Bars show a key-value lock on 14, a gap lock between 14 and 16, a next-key lock covering 14 and the gap after it, and a prior-key lock covering the gap before 14 and 14.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-range-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/key-range-locks.svg" class="img-fluid figure-img" alt="A leaf with keys 10, 12, 14, 16 and gaps between them. Bars show a key-value lock on 14, a gap lock between 14 and 16, a next-key lock covering 14 and the gap after it, and a prior-key lock covering the gap before 14 and 14.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-range-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;7: Key-range locking in a B+Tree leaf
+</figcaption>
+</figure>
+</div>
+<ul>
+<li><strong>Key-value lock</strong>: one key (needs “virtual keys” for values that do not exist).</li>
+<li><strong>Gap lock</strong>: the gap between two adjacent keys.</li>
+<li><strong>Key-range lock</strong>: a key plus the gap before (prior-key) or after (next-key) it.</li>
+<li><strong>Hierarchical locking</strong>: take wider range locks with intention modes (like <code>IX</code> on <code>[10, 16)</code> plus <code>X</code> on a narrower range) to reduce trips to the lock manager.</li>
+</ul>
+</section>
+</section>
+<section id="isolation-levels" class="level2">
+<h2 class="anchored" data-anchor-id="isolation-levels">Isolation levels</h2>
+<p>Serializability is the ideal, but it may allow too little concurrency. A DBMS can offer <strong>weaker isolation levels</strong>, trading anomalies for parallelism. From strongest to weakest:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Dirty read</th>
+<th>Unrepeatable read</th>
+<th>Lost update</th>
+<th>Phantom</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>SERIALIZABLE</strong></td>
+<td>No</td>
+<td>No</td>
+<td>No</td>
+<td>No</td>
+</tr>
+<tr class="even">
+<td><strong>REPEATABLE READ</strong></td>
+<td>No</td>
+<td>No</td>
+<td>No</td>
+<td>Maybe</td>
+</tr>
+<tr class="odd">
+<td><strong>READ COMMITTED</strong></td>
+<td>No</td>
+<td>Maybe</td>
+<td>Maybe</td>
+<td>Maybe</td>
+</tr>
+<tr class="even">
+<td><strong>READ UNCOMMITTED</strong></td>
+<td>Maybe</td>
+<td>Maybe</td>
+<td>Maybe</td>
+<td>Maybe</td>
+</tr>
+</tbody>
+</table>
+<p>In the locking world, each level is “strong strict 2PL, with something removed”:</p>
+<ul>
+<li><strong>SERIALIZABLE</strong>: strong strict 2PL plus phantom protection (e.g.&nbsp;index locks).</li>
+<li><strong>REPEATABLE READ</strong>: the same, <strong>without</strong> phantom protection.</li>
+<li><strong>READ COMMITTED</strong>: the same, but <strong>S locks are released immediately</strong> after the read.</li>
+<li><strong>READ UNCOMMITTED</strong>: no S locks at all, so dirty reads are possible.</li>
+</ul>
+<p>You choose with <code>SET TRANSACTION ISOLATION LEVEL ...</code> or <code>BEGIN TRANSACTION ISOLATION LEVEL ...</code> before the first query (not every system supports every level in every setup, such as replicated ones). There is also an <strong>access mode</strong> hint, <code>READ ONLY</code> or <code>READ WRITE</code> (the default), which some systems exploit to optimise.</p>
+<p>The default is not always serializable. From the slides:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>DBMS</th>
+<th>Default</th>
+<th>Maximum</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>PostgreSQL</td>
+<td>READ COMMITTED</td>
+<td>SERIALIZABLE</td>
+</tr>
+<tr class="even">
+<td>MySQL</td>
+<td>REPEATABLE READ</td>
+<td>SERIALIZABLE</td>
+</tr>
+<tr class="odd">
+<td>MS SQL Server</td>
+<td>READ COMMITTED</td>
+<td>SERIALIZABLE</td>
+</tr>
+<tr class="even">
+<td>Oracle</td>
+<td>READ COMMITTED</td>
+<td>SNAPSHOT ISOLATION</td>
+</tr>
+<tr class="odd">
+<td>IBM DB2</td>
+<td>CURSOR STABILITY</td>
+<td>SERIALIZABLE</td>
+</tr>
+<tr class="even">
+<td>CockroachDB, VoltDB</td>
+<td>SERIALIZABLE</td>
+<td>SERIALIZABLE</td>
+</tr>
+<tr class="odd">
+<td>Google Spanner</td>
+<td>STRICT SERIALIZABLE</td>
+<td>STRICT SERIALIZABLE</td>
+</tr>
+<tr class="even">
+<td>YugabyteDB</td>
+<td>SNAPSHOT ISOLATION</td>
+<td>SERIALIZABLE</td>
+</tr>
+</tbody>
+</table>
+<p>So on many popular systems, your transactions are <strong>not serializable unless you ask</strong>. A good thing to know before relying on an invariant.</p>
+</section>
+</section>
+<section id="part-4-multi-version-concurrency-control-mvcc" class="level1">
+<h1>Part 4: Multi-version concurrency control (MVCC)</h1>
+<section id="the-core-idea" class="level2">
+<h2 class="anchored" data-anchor-id="the-core-idea">The core idea</h2>
+<p>Locking means readers and writers get in each other’s way. MVCC avoids that by never overwriting in place:</p>
+<blockquote class="blockquote">
+<p>The DBMS keeps <strong>multiple physical versions</strong> of one logical object. A write creates a <strong>new version</strong>. A read sees the newest version that existed <strong>when the transaction started</strong>.</p>
+</blockquote>
+<p>So <strong>writers do not block readers, and readers do not block writers</strong>. If old versions are never garbage collected, you even get <strong>time-travel queries</strong>. The idea dates from a 1978 MIT PhD dissertation; the first implementations were Rdb/VMS and InterBase at DEC in the early 1980s, both by Jim Starkey (Rdb became Oracle Rdb; InterBase was open-sourced as Firebird).</p>
+<p>Each version carries a <strong>begin-ts</strong> and an <strong>end-ts</strong>. A transaction with timestamp <span class="math inline">\(TS\)</span> sees the version where <span class="math inline">\(begin\text{-}ts \le TS &lt; end\text{-}ts\)</span> (my phrasing of the visibility rule; the slides’ figures are “illustrative only”).</p>
+<div id="fig-mvcc" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Version A0 covers timestamps 0 to 2 and version A1 covers 2 to infinity. T1 with timestamp 1 reads A0, T2 with timestamp 2 writes A1, and a later transaction reads A1.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-mvcc-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/mvcc-timeline.svg" class="img-fluid figure-img" alt="Version A0 covers timestamps 0 to 2 and version A1 covers 2 to infinity. T1 with timestamp 1 reads A0, T2 with timestamp 2 writes A1, and a later transaction reads A1.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-mvcc-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;8: Two versions of A along a timeline
+</figcaption>
+</figure>
+</div>
+<p>Following the slides’ first example: T1 (ts 1) reads <code>A</code> twice while T2 (ts 2) writes it. T2 creates version <code>A1</code> and sets <code>A0</code>’s end-ts to 2. T1 keeps reading <code>A0</code>, a consistent snapshot, even after T2 commits.</p>
+<p>The second example shows write behaviour: T1 writes <code>A</code> (creating <code>A1</code>, not yet committed). T2 tries to write <code>A</code>, <strong>detects an uncommitted change</strong> by T1, and aborts (first writer wins). T1 can re-read its own <code>A1</code>, and commits. A <strong>transaction status table</strong> records which transactions are active, committed, or aborted, so readers can tell whether a version’s creator has committed.</p>
+</section>
+<section id="snapshot-isolation-and-write-skew" class="level2">
+<h2 class="anchored" data-anchor-id="snapshot-isolation-and-write-skew">Snapshot isolation and write skew</h2>
+<p><strong>Snapshot isolation (SI)</strong> is the isolation level MVCC naturally provides: a transaction sees a consistent snapshot of the database as of when it started, with no torn writes from active transactions. If two transactions update the <em>same</em> object, the conflict is resolved (the slides say “last writer wins”; systems typically abort one).</p>
+<p>SI is <strong>not</strong> serializable. It is vulnerable to the <strong>write skew anomaly</strong>. The slides’ picture: a bag of marbles, some black and some white.</p>
+<ul>
+<li><strong>Txn 1</strong>: change all white marbles to black.</li>
+<li><strong>Txn 2</strong>: change all black marbles to white.</li>
+</ul>
+<p>Serially, the result is all one colour (whichever ran second flips everything the first made). With SI, <strong>both</strong> transactions work on the same snapshot, and they write <em>different</em> marbles, so there is no write-write conflict to detect. Each flips its own set, and the marbles just swap colours: an outcome no serial order could produce.</p>
+</section>
+<section id="mvcc-is-a-family-of-design-decisions" class="level2">
+<h2 class="anchored" data-anchor-id="mvcc-is-a-family-of-design-decisions">MVCC is a family of design decisions</h2>
+<p>MVCC “completely affects how the DBMS manages transactions and the database”. Five decisions define a system:</p>
+<ol type="1">
+<li>Concurrency control protocol</li>
+<li>Version storage</li>
+<li>Garbage collection</li>
+<li>Index management</li>
+<li>Deletes</li>
+</ol>
+<section id="concurrency-control-protocol" class="level3">
+<h3 class="anchored" data-anchor-id="concurrency-control-protocol">1. Concurrency control protocol</h3>
+<p>MVCC is a <em>layer</em> over a protocol you already know:</p>
+<ul>
+<li><strong>Timestamp ordering</strong> (assign timestamps that determine the serial order),</li>
+<li><strong>OCC</strong> (private workspaces for new versions, validate at commit),</li>
+<li><strong>2PL</strong> (take locks on the physical version before reading or writing a logical tuple).</li>
+</ul>
+<p>For MV-2PL, in the slides’ example, T1 writes <code>A1</code>; T2 reads <code>A0</code> (because T1 has not committed), but when it tries to write it <strong>stalls</strong> until T1 commits, and only then creates <code>A2</code>.</p>
+</section>
+<section id="version-storage" class="level3">
+<h3 class="anchored" data-anchor-id="version-storage">2. Version storage</h3>
+<p>A <strong>version chain</strong> per logical tuple, linked by pointer fields, lets the DBMS find the version visible to a given transaction. <strong>Indexes always point to the head of the chain.</strong> Three schemes decide where and what to store:</p>
+<div id="fig-storage" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Append-only keeps all versions in the main table. Time-travel keeps the newest in the main table and old versions in a separate table. Delta keeps the newest in the main table and only changed columns in a delta segment.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-storage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/version-storage.svg" class="img-fluid figure-img" alt="Append-only keeps all versions in the main table. Time-travel keeps the newest in the main table and old versions in a separate table. Delta keeps the newest in the main table and only changed columns in a delta segment.">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-storage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;9: Three ways to store versions of tuple A
+</figcaption>
+</figure>
+</div>
+<ul>
+<li><strong>Append-only</strong>: all versions live in the same table, intermixed with other tuples. Common.</li>
+<li><strong>Time-travel</strong>: the newest version stays in the main table; on each update the <em>current</em> version is copied to a separate time-travel table and the master is overwritten. Rare.</li>
+<li><strong>Delta</strong>: only the changed columns are copied into a delta space, and the master is overwritten. Old versions are rebuilt by applying deltas <strong>in reverse</strong>. Less common than append-only, but popular in newer systems (see the table at the end).</li>
+</ul>
+<p><strong>Chain order</strong> is another decision: <strong>oldest-to-newest (O2N)</strong> appends new versions at the end of the chain, so lookups walk the chain; <strong>newest-to-oldest (N2O)</strong> puts the newest first, so you do not walk the chain if you want the latest (the usual case), but the index pointers must be updated for each new version.</p>
+</section>
+<section id="garbage-collection" class="level3">
+<h3 class="anchored" data-anchor-id="garbage-collection">3. Garbage collection</h3>
+<p>Old versions pile up. A version is <strong>reclaimable</strong> if no active transaction can see it, or if its creator aborted. The two design questions: <em>how do we find expired versions</em>, and <em>when is it safe to reclaim them</em>.</p>
+<ul>
+<li><strong>Tuple-level GC</strong> examines tuples directly.
+<ul>
+<li><strong>Background vacuuming</strong>: separate threads periodically scan the table (a dirty-block bitmap helps skip untouched pages). Works with any storage.</li>
+<li><strong>Cooperative cleaning</strong>: worker threads reclaim versions as they walk a version chain. Only works with O2N.</li>
+</ul></li>
+<li><strong>Transaction-level GC</strong>: each transaction remembers its own old versions, and hands them to a vacuum worker at commit or abort, so the DBMS never scans tuples to figure out visibility.</li>
+</ul>
+<p>A tiny example (mine, using the numbers on the slides): versions <code>A100</code> (valid 1 to 9), <code>B100</code> (1 to 9) and <code>B101</code> (10 to 20), with active transactions at timestamps 12 and 25. A transaction at 12 sees <code>B101</code> (since <span class="math inline">\(10 \le 12 &lt; 20\)</span>). Nobody active can see <code>A100</code> or <code>B100</code> (their end-ts of 9 is before the oldest active transaction at 12), so those two can be reclaimed.</p>
+</section>
+<section id="index-management" class="level3">
+<h3 class="anchored" data-anchor-id="index-management">4. Index management</h3>
+<ul>
+<li>The <strong>primary key index</strong> points to the head of the version chain. How often it must be updated depends on whether new versions are created per update. Updating a primary key attribute is treated as a <strong>delete followed by an insert</strong>.</li>
+<li><strong>Secondary indexes</strong> are trickier. Two pointer styles: <strong>logical pointers</strong> (a fixed identifier per tuple, such as the primary key or a tuple id; needs an extra lookup) or <strong>physical pointers</strong> (the address of the chain head; updating the version may mean updating every secondary index).</li>
+</ul>
+<p>Indexes usually do not store version information next to keys (an exception: index-organised tables like MySQL’s). That leads to the <strong>duplicate key problem</strong>: the same key may point to different logical tuples in different snapshots. Imagine: T1 (ts 10) reads <code>A</code>. T2 (ts 20) updates then deletes <code>A</code>, T3 (ts 30) inserts a new <code>A</code>. Now the index has entries for several tuples called “A”, and a lookup by T1 must still find <em>its</em> <code>A1</code>. So index structures must <strong>support non-unique keys</strong>, unique constraints need an atomic check-then-insert, and a lookup may return multiple entries, each of which the worker follows to find the right visible version.</p>
+</section>
+<section id="deletes" class="level3">
+<h3 class="anchored" data-anchor-id="deletes">5. Deletes</h3>
+<p>A tuple may be physically removed only when <strong>all of its versions are invisible</strong>. In the meantime, mark it <strong>logically deleted</strong> after the newest version:</p>
+<ul>
+<li><strong>Deleted flag</strong>: in the tuple header or a separate column.</li>
+<li><strong>Tombstone tuple</strong>: an empty physical version marking the deletion (kept in a separate pool to save space).</li>
+</ul>
+</section>
+</section>
+<section id="who-does-what" class="level2">
+<h2 class="anchored" data-anchor-id="who-does-what">Who does what</h2>
+<p>From the slides:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>DBMS</th>
+<th>Protocol</th>
+<th>Version storage</th>
+<th>Garbage collection</th>
+<th>Indexes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Oracle</td>
+<td>MV2PL</td>
+<td>Delta</td>
+<td>Vacuum</td>
+<td>Logical</td>
+</tr>
+<tr class="even">
+<td>PostgreSQL</td>
+<td>MV-2PL / MV-TO</td>
+<td>Append-only</td>
+<td>Vacuum</td>
+<td>Physical</td>
+</tr>
+<tr class="odd">
+<td>MySQL (InnoDB)</td>
+<td>MV-2PL</td>
+<td>Delta</td>
+<td>Vacuum</td>
+<td>Logical</td>
+</tr>
+<tr class="even">
+<td>MS SQL Server Hekaton</td>
+<td>MV-OCC</td>
+<td>Append-only</td>
+<td>Cooperative</td>
+<td>Physical</td>
+</tr>
+<tr class="odd">
+<td>SingleStore</td>
+<td>MV-OCC</td>
+<td>Delta</td>
+<td>Vacuum</td>
+<td>Physical</td>
+</tr>
+<tr class="even">
+<td>SAP HANA</td>
+<td>MV-2PL</td>
+<td>Time-travel</td>
+<td>Hybrid</td>
+<td>Logical</td>
+</tr>
+<tr class="odd">
+<td>DuckDB</td>
+<td>MV-OCC</td>
+<td>Delta</td>
+<td>Transaction-level</td>
+<td>Logical</td>
+</tr>
+<tr class="even">
+<td>HyPer</td>
+<td>MV-OCC</td>
+<td>Delta</td>
+<td>Transaction-level</td>
+<td>Logical</td>
+</tr>
+<tr class="odd">
+<td>CockroachDB</td>
+<td>MV-2PL</td>
+<td>Delta (LSM)</td>
+<td>Compaction</td>
+<td>Logical</td>
+</tr>
+</tbody>
+</table>
+<p>MVCC is the most widely used scheme in DBMSs. Even systems that do not support multi-statement transactions (for example NoSQL stores) use it.</p>
+</section>
+</section>
+<section id="cheat-sheet" class="level1">
+<h1>Cheat sheet</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>Remember</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>ACID</td>
+<td>Atomicity and durability: logging. Isolation: concurrency control. Consistency: constraints</td>
+</tr>
+<tr class="even">
+<td>Conflict</td>
+<td>Different txns, same object, at least one write</td>
+</tr>
+<tr class="odd">
+<td>Anomalies</td>
+<td>Unrepeatable read (R-W), dirty read (W-R), lost update (W-W), phantom (scan-W), write skew</td>
+</tr>
+<tr class="even">
+<td>Conflict serializable</td>
+<td>Dependency graph has <strong>no cycle</strong></td>
+</tr>
+<tr class="odd">
+<td>Locks vs latches</td>
+<td>Locks protect database contents for a transaction; latches protect in-memory structures briefly</td>
+</tr>
+<tr class="even">
+<td>2PL</td>
+<td>Grow, then shrink; never acquire after the first release</td>
+</tr>
+<tr class="odd">
+<td>Strong strict 2PL</td>
+<td>Release everything at commit/abort: no cascading aborts</td>
+</tr>
+<tr class="even">
+<td>Deadlock detection</td>
+<td>Waits-for graph, find cycles, abort a victim</td>
+</tr>
+<tr class="odd">
+<td>Deadlock prevention</td>
+<td>Wait-die and wound-wait: waits go one direction only</td>
+</tr>
+<tr class="even">
+<td>Intention locks</td>
+<td>IS, IX, SIX on ancestors; lock top-down; IX conflicts with S</td>
+</tr>
+<tr class="odd">
+<td>OCC</td>
+<td>Read (workspace), validate, write; great when conflicts are rare</td>
+</tr>
+<tr class="even">
+<td>Phantoms</td>
+<td>Fix with index/key-range locks (or predicate locks)</td>
+</tr>
+<tr class="odd">
+<td>Isolation levels</td>
+<td>Serializable, repeatable read, read committed, read uncommitted</td>
+</tr>
+<tr class="even">
+<td>MVCC</td>
+<td>New version per write; readers see their snapshot; no reader-writer blocking</td>
+</tr>
+<tr class="odd">
+<td>Snapshot isolation</td>
+<td>Consistent snapshot per txn, but allows write skew</td>
+</tr>
+<tr class="even">
+<td>Version storage</td>
+<td>Append-only, time-travel, delta</td>
+</tr>
+<tr class="odd">
+<td>GC</td>
+<td>Tuple-level (vacuum, cooperative) or transaction-level</td>
+</tr>
+<tr class="even">
+<td>Deletes</td>
+<td>Deleted flag or tombstone, physical removal when no version is visible</td>
+</tr>
+</tbody>
+</table>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://15445.courses.cs.cmu.edu/fall2025/slides/17-concurrencycontrol.pdf">Concurrency Control Theory slides</a></li>
+<li><a href="https://15445.courses.cs.cmu.edu/fall2025/slides/18-twophaselocking.pdf">Two-Phase Locking slides</a></li>
+<li><a href="https://15445.courses.cs.cmu.edu/fall2025/slides/19-timestampordering.pdf">Timestamp Ordering slides</a></li>
+<li><a href="https://15445.courses.cs.cmu.edu/fall2025/slides/20-multiversioning.pdf">Multi-Versioning slides</a></li>
+<li><a href="https://15445.courses.cs.cmu.edu/">CMU 15-445/645 course site</a></li>
+<li>Previous posts: <a href="../../posts/buffer-pool/index.html">Buffer pool</a>, <a href="../../posts/indexes/index.html">Indexes</a>, <a href="../../posts/sorting-aggregations-joins/index.html">Sorting, aggregations and joins</a>, <a href="../../posts/query-execution-optimization/index.html">Query execution and optimization</a></li>
+</ul>
+
+
+</section>
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/bahbah94\.github\.io\/db-blog\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+      &nbsp;
+    </div>   
+    <div class="nav-footer-center">
+<p>Notes based on CMU 15-445/645 and other database resources.</p>
+</div>
+    <div class="nav-footer-right">
+      &nbsp;
+    </div>
+  </div>
+</footer>
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

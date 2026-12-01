@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 320" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <g stroke="#777" stroke-width="2">
+    <line x1="410" y1="54" x2="410" y2="100"/>
+    <line x1="410" y1="134" x2="235" y2="200"/><line x1="410" y1="134" x2="385" y2="200"/><line x1="410" y1="134" x2="585" y2="200"/>
+  </g>
+  <g stroke="#4a78c2" stroke-width="2" fill="#e6f0ff">
+    <rect x="360" y="20" width="100" height="34" rx="6"/><rect x="360" y="100" width="100" height="34" rx="6"/>
+  </g>
+  <g stroke="#2f8f4e" stroke-width="2" fill="#e3f6e3">
+    <rect x="190" y="200" width="90" height="34" rx="6"/><rect x="340" y="200" width="90" height="34" rx="6"/><rect x="540" y="200" width="90" height="34" rx="6"/>
+  </g>
+  <g text-anchor="middle" font-weight="bold" font-size="13">
+    <text x="410" y="42">Database</text><text x="410" y="122">Table R</text>
+    <text x="235" y="222">Tuple 1</text><text x="385" y="222">Tuple 2</text><text x="585" y="222">Tuple n</text>
+  </g>
+  <text x="485" y="222" text-anchor="middle" font-size="16" fill="#555">...</text>
+
+  <!-- badges: T1 blue, T2 orange -->
+  <g stroke-width="1.5" font-size="12" font-weight="bold" text-anchor="middle">
+    <rect x="480" y="16" width="62" height="20" rx="10" fill="#e6f0ff" stroke="#4a78c2"/><text x="511" y="30" fill="#4a78c2">T1: IS</text>
+    <rect x="548" y="16" width="62" height="20" rx="10" fill="#fff3e6" stroke="#c2410c"/><text x="579" y="30" fill="#c2410c">T2: IX</text>
+    <rect x="480" y="96" width="62" height="20" rx="10" fill="#e6f0ff" stroke="#4a78c2"/><text x="511" y="110" fill="#4a78c2">T1: IS</text>
+    <rect x="548" y="96" width="62" height="20" rx="10" fill="#fff3e6" stroke="#c2410c"/><text x="579" y="110" fill="#c2410c">T2: IX</text>
+    <rect x="204" y="244" width="62" height="20" rx="10" fill="#e6f0ff" stroke="#4a78c2"/><text x="235" y="258" fill="#4a78c2">T1: S</text>
+    <rect x="354" y="244" width="62" height="20" rx="10" fill="#fff3e6" stroke="#c2410c"/><text x="385" y="258" fill="#c2410c">T2: X</text>
+  </g>
+
+  <text x="20" y="40" font-size="13" fill="#4a78c2" font-weight="bold">T1 reads tuple 1</text>
+  <text x="20" y="60" font-size="13" fill="#c2410c" font-weight="bold">T2 updates tuple 2</text>
+
+  <text x="20" y="294" font-size="13" fill="#444">IS and IX are compatible, so T1 and T2 run side by side on different tuples.</text>
+  <text x="20" y="312" font-size="13" fill="#444">A third transaction asking for S on the whole table would clash with T2's IX and wait.</text>
+</svg>

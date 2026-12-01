@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#777"/></marker>
+  </defs>
+  <g fill="none" stroke="#ddd" stroke-width="1.5">
+    <rect x="10" y="6" width="260" height="288" rx="8"/><rect x="280" y="6" width="260" height="288" rx="8"/><rect x="550" y="6" width="260" height="288" rx="8"/>
+  </g>
+  <g text-anchor="middle" font-weight="bold" font-size="14">
+    <text x="140" y="28">Append-only</text><text x="410" y="28">Time-travel</text><text x="680" y="28">Delta</text>
+  </g>
+
+  <!-- Panel 1 -->
+  <text x="40" y="52" font-size="12" fill="#555">Main table (everything together)</text>
+  <g stroke="#4a78c2" stroke-width="2" fill="#e6f0ff">
+    <rect x="40" y="60" width="180" height="32"/><rect x="40" y="92" width="180" height="32"/><rect x="40" y="124" width="180" height="32" fill="#e3f6e3" stroke="#2f8f4e"/><rect x="40" y="156" width="180" height="32" fill="#f2f2f2" stroke="#999"/>
+  </g>
+  <g font-size="13">
+    <text x="52" y="81">A v1   $111</text><text x="52" y="113">A v2   $222</text><text x="52" y="145" font-weight="bold">A v3   $333  (newest)</text><text x="52" y="177">B v1   $10</text>
+  </g>
+  <g fill="none" stroke="#777" stroke-width="2" marker-end="url(#a)">
+    <path d="M220,76 C250,76 250,108 222,108"/><path d="M220,108 C250,108 250,140 222,140"/>
+  </g>
+  <text x="140" y="222" text-anchor="middle" font-size="12" fill="#444">New versions are added to the same</text>
+  <text x="140" y="238" text-anchor="middle" font-size="12" fill="#444">table, chained oldest to newest.</text>
+  <text x="140" y="262" text-anchor="middle" font-size="12" fill="#444">Common (Postgres).</text>
+
+  <!-- Panel 2 -->
+  <text x="310" y="52" font-size="12" fill="#555">Main table (newest only)</text>
+  <g stroke-width="2">
+    <rect x="310" y="60" width="180" height="32" fill="#e3f6e3" stroke="#2f8f4e"/><rect x="310" y="92" width="180" height="32" fill="#f2f2f2" stroke="#999"/>
+  </g>
+  <text x="322" y="81" font-weight="bold">A v3   $333</text><text x="322" y="113">B v1   $10</text>
+  <text x="310" y="150" font-size="12" fill="#555">Time-travel table (old versions)</text>
+  <g stroke="#4a78c2" stroke-width="2" fill="#e6f0ff">
+    <rect x="310" y="158" width="180" height="32"/><rect x="310" y="190" width="180" height="32"/>
+  </g>
+  <text x="322" y="179">A v2   $222</text><text x="322" y="211">A v1   $111</text>
+  <g fill="none" stroke="#777" stroke-width="2" marker-end="url(#a)">
+    <path d="M490,76 C525,76 525,174 492,174"/><path d="M490,174 C515,174 515,206 492,206"/>
+  </g>
+  <text x="410" y="246" text-anchor="middle" font-size="12" fill="#444">Old versions are copied out; the main</text>
+  <text x="410" y="262" text-anchor="middle" font-size="12" fill="#444">table is overwritten. Rare.</text>
+
+  <!-- Panel 3 -->
+  <text x="580" y="52" font-size="12" fill="#555">Main table (newest only)</text>
+  <g stroke-width="2">
+    <rect x="580" y="60" width="180" height="32" fill="#e3f6e3" stroke="#2f8f4e"/><rect x="580" y="92" width="180" height="32" fill="#f2f2f2" stroke="#999"/>
+  </g>
+  <text x="592" y="81" font-weight="bold">A v3   $333</text><text x="592" y="113">B v1   $10</text>
+  <text x="580" y="150" font-size="12" fill="#555">Delta segment (changes only)</text>
+  <g stroke="#7b3fb5" stroke-width="2" fill="#f1e6fa">
+    <rect x="580" y="158" width="180" height="32"/><rect x="580" y="190" width="180" height="32"/>
+  </g>
+  <text x="592" y="179">delta v2: value was $222</text><text x="592" y="211">delta v1: value was $111</text>
+  <g fill="none" stroke="#777" stroke-width="2" marker-end="url(#a)">
+    <path d="M760,76 C792,76 792,174 762,174"/><path d="M760,174 C784,174 784,206 762,206"/>
+  </g>
+  <text x="680" y="246" text-anchor="middle" font-size="12" fill="#444">Only changed columns are kept; old</text>
+  <text x="680" y="262" text-anchor="middle" font-size="12" fill="#444">versions are rebuilt by undoing deltas.</text>
+  <text x="680" y="280" text-anchor="middle" font-size="12" fill="#444">Common (Oracle, MySQL).</text>
+</svg>
