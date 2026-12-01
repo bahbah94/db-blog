@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#777"/></marker>
+  </defs>
+
+  <text x="60" y="24" font-weight="bold" fill="#555">Two versions of one logical tuple A, drawn along a timeline</text>
+
+  <!-- version bars -->
+  <rect x="60" y="50" width="240" height="56" rx="6" fill="#e6f0ff" stroke="#4a78c2" stroke-width="2"/>
+  <text x="180" y="72" text-anchor="middle" font-weight="bold">Version A0</text>
+  <text x="180" y="92" text-anchor="middle" font-size="12" fill="#444">begin-ts 0, end-ts 2, value 123</text>
+  <rect x="300" y="50" width="480" height="56" rx="6" fill="#e3f6e3" stroke="#2f8f4e" stroke-width="2"/>
+  <text x="540" y="72" text-anchor="middle" font-weight="bold">Version A1</text>
+  <text x="540" y="92" text-anchor="middle" font-size="12" fill="#444">begin-ts 2, end-ts infinity, value 456</text>
+
+  <!-- axis -->
+  <line x1="60" y1="140" x2="790" y2="140" stroke="#777" stroke-width="2" marker-end="url(#a)"/>
+  <g stroke="#777" stroke-width="2">
+    <line x1="60" y1="134" x2="60" y2="146"/><line x1="180" y1="134" x2="180" y2="146"/><line x1="300" y1="134" x2="300" y2="146"/>
+    <line x1="420" y1="134" x2="420" y2="146"/><line x1="540" y1="134" x2="540" y2="146"/><line x1="660" y1="134" x2="660" y2="146"/>
+  </g>
+  <g text-anchor="middle" font-size="12" fill="#555">
+    <text x="60" y="162">0</text><text x="180" y="162">1</text><text x="300" y="162">2</text><text x="420" y="162">3</text><text x="540" y="162">4</text><text x="660" y="162">5</text>
+    <text x="790" y="162">timestamp</text>
+  </g>
+
+  <!-- readers -->
+  <g stroke="#c2410c" stroke-width="2" marker-end="url(#a)">
+    <line x1="180" y1="206" x2="180" y2="110"/><line x1="660" y1="206" x2="660" y2="110"/>
+  </g>
+  <line x1="300" y1="206" x2="300" y2="110" stroke="#7b3fb5" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <g text-anchor="middle" font-size="13" font-weight="bold">
+    <text x="180" y="226" fill="#c2410c">T1 (ts = 1)</text><text x="180" y="244" font-weight="normal" font-size="12" fill="#444">reads A0 = 123</text>
+    <text x="300" y="226" fill="#7b3fb5">T2 (ts = 2)</text><text x="300" y="244" font-weight="normal" font-size="12" fill="#444">writes A1 = 456, closes A0</text>
+    <text x="660" y="226" fill="#c2410c">later txn (ts = 5)</text><text x="660" y="244" font-weight="normal" font-size="12" fill="#444">reads A1 = 456</text>
+  </g>
+  <text x="20" y="282" font-size="12" fill="#555">A transaction sees the version whose [begin-ts, end-ts) range contains its own timestamp.</text>
+</svg>

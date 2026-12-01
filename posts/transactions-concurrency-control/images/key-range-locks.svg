@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 290" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <text x="20" y="22" font-weight="bold" fill="#555">Leaf node of a B+Tree index on keys 10, 12, 14, 16</text>
+
+  <!-- gaps -->
+  <g fill="#fafafa" stroke="#bbb" stroke-dasharray="5 4">
+    <rect x="130" y="40" width="80" height="40"/><rect x="410" y="40" width="80" height="40"/><rect x="550" y="40" width="80" height="40"/><rect x="690" y="40" width="90" height="40"/>
+  </g>
+  <g text-anchor="middle" font-size="11" fill="#888">
+    <text x="170" y="64">gap</text><text x="450" y="64">gap</text><text x="590" y="64">gap</text><text x="735" y="64">gap</text>
+  </g>
+  <!-- keys -->
+  <g stroke="#4a78c2" stroke-width="2" fill="#e6f0ff">
+    <rect x="210" y="40" width="60" height="40"/><rect x="350" y="40" width="60" height="40"/><rect x="490" y="40" width="60" height="40"/><rect x="630" y="40" width="60" height="40"/>
+  </g>
+  <rect x="270" y="40" width="80" height="40" fill="#fafafa" stroke="#bbb" stroke-dasharray="5 4"/>
+  <text x="310" y="64" text-anchor="middle" font-size="11" fill="#888">gap</text>
+  <g text-anchor="middle" font-weight="bold">
+    <text x="240" y="66">10</text><text x="380" y="66">12</text><text x="520" y="66">14</text><text x="660" y="66">16</text>
+  </g>
+
+  <!-- bars -->
+  <g font-size="13" font-weight="bold">
+    <text x="20" y="124" fill="#2f8f4e">Key-value lock</text>
+    <rect x="490" y="108" width="60" height="22" rx="3" fill="#e3f6e3" stroke="#2f8f4e" stroke-width="2"/>
+    <text x="560" y="124" font-weight="normal" font-size="12" fill="#444">[14, 14]: just the key (needs "virtual keys" for absent values)</text>
+
+    <text x="20" y="164" fill="#7b3fb5">Gap lock</text>
+    <rect x="550" y="148" width="80" height="22" rx="3" fill="#f1e6fa" stroke="#7b3fb5" stroke-width="2"/>
+    <text x="640" y="164" font-weight="normal" font-size="12" fill="#444">(14, 16): only the gap after the key</text>
+
+    <text x="20" y="204" fill="#c2410c">Next-key lock</text>
+    <rect x="490" y="188" width="140" height="22" rx="3" fill="#fff3e6" stroke="#c2410c" stroke-width="2"/>
+    <text x="640" y="204" font-weight="normal" font-size="12" fill="#444">[14, 16): the key and the gap after it</text>
+
+    <text x="20" y="244" fill="#b8860b">Prior-key lock</text>
+    <rect x="410" y="228" width="140" height="22" rx="3" fill="#fffbe6" stroke="#b8860b" stroke-width="2"/>
+    <text x="560" y="244" font-weight="normal" font-size="12" fill="#444">(12, 14]: the gap before the key and the key</text>
+  </g>
+  <text x="20" y="276" font-size="12" fill="#555">With any of these, an INSERT into a locked gap has to wait, which is what stops phantoms.</text>
+</svg>

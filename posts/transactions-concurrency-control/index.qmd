@@ -1,0 +1,542 @@
+---
+title: "Transactions, Concurrency Control and MVCC"
+subtitle: "How a database lets many transactions run at once while each one feels like it runs alone"
+author: "Randall Kharkrang"
+date: "2026-12-01"
+categories: [databases, transactions, concurrency-control, two-phase-locking, occ, mvcc, cmu-15445]
+description: "ACID, serializability and dependency graphs, two-phase locking and deadlocks, intention locks, optimistic concurrency control, phantoms and isolation levels, and multi-version concurrency control (version storage, garbage collection, indexes)."
+image: images/bad-interleaving.svg
+---
+
+::: {.callout-note appearance="simple"}
+**Slides this post is based on:** [Concurrency Control Theory](https://15445.courses.cs.cmu.edu/fall2025/slides/17-concurrencycontrol.pdf), [Two-Phase Locking](https://15445.courses.cs.cmu.edu/fall2025/slides/18-twophaselocking.pdf), [Timestamp Ordering](https://15445.courses.cs.cmu.edu/fall2025/slides/19-timestampordering.pdf) and [Multi-Versioning](https://15445.courses.cs.cmu.edu/fall2025/slides/20-multiversioning.pdf) from CMU 15-445/645 (Prof. Andy Pavlo).
+
+The ideas come from those slides. The diagrams, examples and analogies are my own, so any mistakes are mine. The post has four parts: **transaction theory**, **locking**, **timestamps, phantoms and isolation levels**, and **multi-versioning**.
+:::
+
+## Where we are in the stack
+
+By now we have a database that can store pages, cache them, index them and [run queries](../query-execution-optimization/index.qmd) quickly. What it cannot yet do is run **many users at the same time without corrupting the data**. Two components fix that:
+
+- **Concurrency control**: decide how the operations of simultaneous transactions may interleave. This post.
+- **Recovery**: survive crashes (next topic).
+
+Both permeate the whole design of a DBMS. They are what turns a fast data structure into something safe enough for production.
+
+# Part 1: Transaction theory
+
+## Why we need it
+
+Here are two ways the same bank account goes wrong. The application logic is the same each time:
+
+```
+Read(A); Check(A > $25); Pay($25); A = A - $25; Write(A)
+```
+
+With one customer and a balance of $100 this is fine: the balance ends at $75. Now run **two** copies of it at the same time:
+
+```{mermaid}
+%%| fig-cap: "Two concurrent payments of $25 against a $100 balance"
+sequenceDiagram
+    participant T1
+    participant DB as Database (balance $100)
+    participant T2
+    T1->>DB: Read balance
+    DB-->>T1: $100
+    T2->>DB: Read balance
+    DB-->>T2: $100
+    T1->>DB: Write $75
+    T2->>DB: Write $75
+    Note over DB: Two payments were made, but the balance only dropped by $25
+```
+
+Both transactions checked the balance before either wrote, and the second write overwrote the first. One payment simply vanished from the books.
+
+## The simplest correct design (and why not to use it)
+
+The slides' *strawman*: run one transaction at a time, in arrival order. Before each one starts, copy the whole database to a new file, make changes there, and on commit overwrite the original (on failure just delete the copy). It is trivially correct, but only one transaction ever runs, and copying the database for every transaction is absurd.
+
+We want **concurrent** execution because it gives better utilization and throughput: while one transaction waits for disk or network, another can use the CPU, and multi-core machines can run several at once. But we also want **correctness** and **fairness**.
+
+## Vocabulary
+
+- **Database**: a fixed set of named objects `A, B, C, ...` (for now; inserts and deletes come later in the post).
+- **Transaction**: a sequence of reads and writes, like `R(A), W(B)`. It starts with `BEGIN` and ends with `COMMIT` or `ROLLBACK`. This is the DBMS's abstract view of a user program: it only cares about what is read from and written to the database.
+- **Schedule**: the order in which operations from several transactions actually execute.
+
+## ACID
+
+| Letter | Promise | Typical mechanism |
+|---|---|---|
+| **A**tomicity | All of a transaction's actions happen, or none do | Logging (undo), or shadow paging |
+| **C**onsistency | If the database is consistent before and each transaction preserves consistency, it is consistent after | Integrity constraints (keys, `CHECK`) |
+| **I**solation | Each transaction runs as if it were alone | **Concurrency control** (this post) |
+| **D**urability | Once committed, changes persist | Logging and redo |
+
+Two notes on **atomicity**. *Logging* records every action in an ordered ledger so aborted transactions can be undone and, after a crash, the log can be replayed (think of an airplane's black box); nearly every DBMS uses it. *Shadow paging* writes changes to copies of pages and makes them visible only on commit. It gives instant recovery but few systems use it today (CouchDB, LMDB).
+
+A note on **consistency**: "eventual consistency" systems let a committed transaction see stale data. That is hard for developers to reason about.
+
+## What isolation means
+
+The DBMS wants to **interleave** operations for speed, but make it *appear* that transactions ran one at a time. A **concurrency control protocol** decides the interleaving. There are two families:
+
+- **Pessimistic**: do not let problems happen. (Locking.)
+- **Optimistic**: assume conflicts are rare, and deal with them after the fact. (Timestamps and validation.)
+
+### A worked example
+
+Both accounts `A` and `B` start with $1,000. **T1** transfers $100 from `A` to `B`. **T2** credits both accounts with 6% interest.
+
+If they ran serially, there are two possible outcomes, depending on who goes first:
+
+| Order | A | B | A + B |
+|---|---|---|---|
+| T1 then T2 | 954 | 1166 | 2120 |
+| T2 then T1 | 960 | 1160 | 2120 |
+
+Either is fine. There is no promise that T1 goes first; just that the result is *equivalent to some serial order*. (Note that $A + B$ is $2000 \times 1.06 = 2120$ either way.)
+
+Now an interleaving that is **not** equivalent to either:
+
+![A bad interleaving of T1 and T2](images/bad-interleaving.svg){#fig-bad fig-alt="T1 subtracts 100 from A, T2 multiplies A and then B by 1.06, then T1 adds 100 to B. The result is A=954 and B=1160, which equals neither serial outcome."}
+
+Everything in @fig-bad is individually legal, yet the total is $2114, off by $6. We need a precise definition of "correct".
+
+## Schedules and serializability
+
+- **Serial schedule**: does not interleave different transactions' actions.
+- **Equivalent schedules**: for any initial database state, they have the same effect.
+- **Serializable schedule**: equivalent to *some* serial schedule. If each transaction preserves consistency, so does every serializable schedule.
+
+Serializability is less intuitive than "run them in the order they started", but it allows more flexibility, and more flexibility means more parallelism.
+
+### Conflicting operations
+
+To check equivalence efficiently, the slides use the idea of **conflicts**. Two operations conflict if they are by **different transactions**, on the **same object**, and **at least one is a write**. Each type of conflict corresponds to a classic anomaly:
+
+| Conflict | Anomaly | What happens |
+|---|---|---|
+| Read-Write | **Unrepeatable read** | T1 reads `A` = 10, T2 writes `A` = 19 and commits, T1 reads `A` again and gets 19 |
+| Write-Read | **Dirty read** | T1 writes `A` = 12, T2 reads 12 and builds on it, T1 rolls back: T2 used a value that never officially existed |
+| Write-Write | **Lost update** | T1 and T2 overwrite each other's uncommitted writes, so one is silently lost |
+| Scan-Write | **Phantom** | T1 scans a range twice and T2 inserts a row into it in between |
+| Read-Write | **Write skew** | Two transactions each read overlapping data and write *different* objects (covered in the MVCC part) |
+
+### Conflict serializability
+
+Two schedules are **conflict equivalent** if they have the same actions of the same transactions, and every pair of conflicting actions is ordered the same way. A schedule is **conflict serializable** if it is conflict equivalent to a serial schedule. The intuition: you can turn it into a serial schedule just by **swapping adjacent, non-conflicting operations** of different transactions.
+
+There is a neat test for it: the **dependency graph** (also called a precedence graph).
+
+- One node per transaction.
+- An edge $T_i \to T_j$ if an operation of $T_i$ conflicts with a *later* operation of $T_j$.
+- The schedule is conflict serializable **if and only if the graph has no cycle**.
+
+![Dependency graphs: a cycle versus an acyclic graph](images/dependency-graphs.svg){#fig-dep fig-alt="Left: T1 and T2 with an edge on A from T1 to T2 and an edge on B from T2 to T1, forming a cycle. Right: T2 to T1 on B, T1 to T3 on A, no cycle."}
+
+In the bad schedule from earlier, T1 touches `A` before T2 does (edge $T_1 \to T_2$), but T2 touches `B` before T1 does (edge $T_2 \to T_1$). The **cycle reveals the problem**: each needs the other to go first. The right-hand graph is acyclic, and any topological order of it (here T2, T1, T3) is an equivalent serial order. Notice that T3 should come after T2 even if it started earlier: serial order is not start order.
+
+### View serializability and the real world
+
+**View serializability** is a broader definition: two schedules are *view equivalent* if the same transactions read the same initial values, read values written by the same transactions, and perform the same final writes. It allows all conflict serializable schedules *plus* some with "blind writes" (writes without reading first). But there is **no efficient way to enforce it**, and no DBMS does. In practice, "serializable" means **conflict serializable**.
+
+Even that is conservative. A DBMS does not understand what the operations *mean*. For example, in an "inconsistent analysis" schedule where T2 sums two balances while T1 is moving money, the cycle is real; but if the application only wanted to count how many accounts are non-negative, the result would be fine anyway. The DBMS cannot know that, so it must reject the schedule.
+
+![The universe of schedules](images/schedule-universe.svg){#fig-universe fig-alt="Nested ellipses: all schedules contain view serializable, which contains conflict serializable, which contains no cascading aborts, which contains strong strict 2PL, which contains serial."}
+
+@fig-universe is a map for the rest of the post: each protocol below picks a subset of schedules that it will allow, ideally as large as possible while staying inside the *conflict serializable* region.
+
+# Part 2: Two-phase locking
+
+The theory above *checks* a complete schedule. A real system needs to **generate** correct schedules on the fly, without knowing what each transaction will do next. The pessimistic answer is to use **locks**.
+
+## Locks versus latches
+
+These two get confused, so here is the contrast:
+
+| | Locks | Latches |
+|---|---|---|
+| Separate... | Transactions | Workers (threads, processes) |
+| Protect... | Database contents | In-memory data structures |
+| During... | Entire transactions | Critical sections |
+| Modes | Shared, Exclusive, Update, Intention | Read, Write |
+| Deadlocks | Detected and resolved | Avoided by coding discipline |
+| Kept in | The lock manager | The protected data structure |
+
+This post is about **locks**.
+
+## Basic lock types
+
+- **S-lock (shared)** for reads: many transactions can hold one at the same time.
+- **X-lock (exclusive)** for writes: only one holder, and no one else can hold anything.
+
+| Held \ Requested | S | X |
+|---|---|---|
+| **S** | compatible | conflict |
+| **X** | conflict | conflict |
+
+A central **lock manager** keeps a lock table of who holds and who waits for what. Transactions request locks (or upgrades), the manager grants or blocks, and transactions release locks.
+
+Locks alone are not enough. If T1 simply locks `A`, writes, and **unlocks immediately**, another transaction can sneak in between T1's accesses to `A` and `B`: the same problem as before. We need a *protocol* for when to lock and unlock.
+
+## Two-phase locking (2PL)
+
+2PL is a protocol that decides at runtime whether a transaction can access an object, with no advance knowledge of the transaction's queries. It has two phases:
+
+1. **Growing**: the transaction acquires locks it needs; the lock manager grants or denies each.
+2. **Shrinking**: the transaction may only release locks. As soon as it releases its first lock, it can **never acquire another**.
+
+2PL on its own is enough to guarantee conflict serializability, because it produces schedules whose dependency graph is acyclic. (Intuition, my own: the "lock point" where a transaction holds all its locks gives a natural serial order.)
+
+### The cost of releasing early: cascading aborts
+
+Plain 2PL allows T1 to release a lock on `A` and later abort, after T2 has already read or written `A`. Then T2 depends on data that **never officially existed**, so the DBMS has to abort T2 too, and anything that depended on T2, and so on. This is a **cascading abort**, and all that work is wasted. It also means T1's information must not "leak" to the outside world.
+
+### Strong strict 2PL
+
+The fix: **hold all locks until the transaction ends**, then release them at once at commit or abort.
+
+![Plain 2PL releases locks gradually; strong strict 2PL releases them all at the end](images/two-phase-locking.svg){#fig-2pl fig-alt="Two charts of the number of locks over time. Plain 2PL rises and then falls stepwise. Strong strict 2PL rises and then drops to zero at commit."}
+
+A schedule is **strict** if a value written by a transaction is not read or overwritten by others until that transaction finishes. Advantages: **no cascading aborts**, and to undo an aborted transaction the DBMS just restores the original values of the tuples it changed. The price: it is stricter than some applications need, so it limits concurrency. Most systems prefer correctness over performance.
+
+An example with `A = B = 1000`. T1 moves $100 from `A` to `B`; T2 reads both and returns `A + B`:
+
+| Variant | What happens | T2 returns |
+|---|---|---|
+| **No 2PL** (T1 unlocks `A` right after writing it) | T2 reads the new `A` = 900 and the old `B` = 1000 | **1900**, wrong |
+| **2PL** | T2 has to wait for T1's lock on `B` before it can finish reading | 2000 |
+| **Strong strict 2PL** | Same, with locks released at the end | 2000 |
+
+## Deadlocks
+
+Locks cause a new problem: transactions can wait for each other forever.
+
+```
+T1: X-LOCK(A); ... wants X-LOCK(B)
+T2: S-LOCK(B); ... wants S-LOCK(A)
+```
+
+T1 holds `A` and waits for `B`; T2 holds `B` and waits for `A`. A **deadlock** is a cycle of transactions waiting for locks held by each other. There are two approaches: detect and fix, or prevent.
+
+### Detection: the waits-for graph
+
+The DBMS keeps a **waits-for graph**: nodes are transactions, with an edge $T_i \to T_j$ if $T_i$ is waiting for a lock held by $T_j$. It periodically looks for cycles. With three transactions T1 (`S(A)`, then `S(B)`), T2 (`X(B)`, then `X(C)`) and T3 (`S(C)`, then `X(A)`), interleaved so that each gets its first lock, the graph is:
+
+```{mermaid}
+%%| fig-cap: "A waits-for graph with a cycle: a deadlock"
+flowchart LR
+    T1 -->|waits for B| T2
+    T2 -->|waits for C| T3
+    T3 -->|waits for A| T1
+```
+
+When a cycle appears, the DBMS picks a **victim** and aborts (or restarts) it. This trades off *how often you look* against *how long transactions sit stuck*. Victim selection can consider:
+
+- the transaction's age (lowest timestamp),
+- how much progress it made (queries executed),
+- how many items it has locked,
+- how many other transactions would have to be rolled back with it,
+- and how many times it has been restarted already, to prevent starvation.
+
+The rollback can be **complete** (abort and tell the application) or **partial** (to a savepoint, then re-execute the undone queries).
+
+### Prevention: wait-die and wound-wait
+
+Instead of detecting cycles, never allow them. Give each transaction a timestamp when it starts, and treat **older as higher priority**. When a transaction requests a lock held by another:
+
+| Scheme | If requester has higher priority (is older) | If requester has lower priority (is younger) |
+|---|---|---|
+| **Wait-Die** ("old waits for young") | Requester **waits** | Requester **aborts** ("dies") |
+| **Wound-Wait** ("young waits for old") | Requester **aborts the holder** ("wounds" it), which releases the lock | Requester **waits** |
+
+Why no deadlocks? In each scheme waits only ever go in **one direction** (older to younger, or younger to older), so a cycle is impossible. When an aborted transaction restarts it **keeps its original timestamp**, so it eventually becomes the oldest and cannot be starved forever.
+
+## Lock granularity and intention locks
+
+So far one object means one lock. If a transaction wants to update a billion tuples, it needs a billion locks, and acquiring a lock is costlier than a latch even when it is free. The DBMS can lock at several **granularities**: attribute, tuple, page, table, database. There is a trade-off: fewer, bigger locks mean less overhead but less parallelism; more, smaller locks mean more parallelism but more overhead. Tuple locks are very common, table locks common, attribute locks rare.
+
+The problem with multiple levels: if T1 wants to lock one tuple and T2 wants to lock the whole table, how does T2 know there is a conflict without checking every tuple? The answer is **intention locks**, set on the *ancestors*:
+
+- **IS** (intention-shared): somewhere below, I will take S locks.
+- **IX** (intention-exclusive): somewhere below, I will take X locks.
+- **SIX** (shared + intention-exclusive): the subtree is locked in S mode, and I will take X locks lower down. (A scan that updates a few rows.)
+
+| Held \ Wanted | IS | IX | S | SIX | X |
+|---|---|---|---|---|---|
+| **IS** | ok | ok | ok | ok | conflict |
+| **IX** | ok | ok | conflict | conflict | conflict |
+| **S** | ok | conflict | ok | conflict | conflict |
+| **SIX** | ok | conflict | conflict | conflict | conflict |
+| **X** | conflict | conflict | conflict | conflict | conflict |
+
+The protocol: take locks from the **top down**. To get S or IS on a node, you must hold at least IS on its parent. To get X, IX or SIX on a node, you must hold at least IX on its parent.
+
+![Intention locks on a table and its tuples](images/lock-hierarchy.svg){#fig-intent fig-alt="A tree from Database to Table R to tuples. T1 holds IS on the table and S on tuple 1. T2 holds IX on the table and X on tuple 2."}
+
+A second example with three concurrent transactions on table `R`:
+
+| Transaction | What it does | Locks |
+|---|---|---|
+| T1 | Scan all of `R` and update one tuple | **SIX** on `R`, **X** on the updated tuple |
+| T2 | Read one tuple | **IS** on `R`, **S** on the tuple |
+| T3 | Scan all of `R` | **S** on `R` |
+
+T2's IS is compatible with T1's SIX, so T2 proceeds. T3's S on the table conflicts with T1's SIX, so T3 **waits** until T1 finishes.
+
+If a transaction accumulates too many fine-grained locks, the DBMS can use **lock escalation**: automatically trade them for one coarser lock, which cuts the lock manager's workload.
+
+### Locking in practice
+
+Applications rarely take locks manually, but they can give hints:
+
+- `SELECT ... FOR UPDATE` reads and takes an exclusive lock on the matching tuples (shared variants: `FOR SHARE` in Postgres, `LOCK IN SHARE MODE` in MySQL). Useful when you read a row and plan to update it.
+- `SELECT ... SKIP LOCKED` ignores tuples locked by others, which is handy for using a table as a **job queue**.
+
+# Part 3: Timestamps, phantoms and isolation levels
+
+## Timestamp ordering and OCC
+
+2PL is pessimistic: every access pays for a lock. If conflicts are **rare** and transactions are short, that overhead is wasted. **Timestamp ordering (T/O)** protocols use timestamps instead. Each transaction gets a unique, monotonically increasing timestamp $TS(T_i)$, and if $TS(T_i) < TS(T_j)$ the execution must be equivalent to the serial schedule where $T_i$ comes first. Timestamps can come from a wall clock, a logical counter, or a hybrid. Objects carry extra fields recording the timestamps of the transactions that last touched them.
+
+### Optimistic concurrency control (OCC)
+
+OCC gives each transaction a **private workspace** and checks for conflicts only at commit.
+
+![The three OCC phases](images/occ-phases.svg){#fig-occ fig-alt="Three boxes: read, validate, write. Below, arrows between the shared database and a private workspace show objects copied in and changes installed on commit."}
+
+1. **Read phase**: track read/write sets; copy every tuple accessed into the workspace (this also gives repeatable reads), and apply writes there.
+2. **Validation phase**: when the transaction commits, assign it a timestamp and check whether it conflicts with other transactions.
+3. **Write phase**: if validation succeeds, install the write set into the global database (setting the write timestamp `W-TS`); otherwise **abort**.
+
+A small example, following the slides: `A = 123` with `W-TS = 0`. T1 reads `A` and writes `456` in its workspace; T2 reads `A` and only reads. T2 validates first and gets timestamp 1 (nothing to install). T1 then validates, gets timestamp 2, and installs `A = 456` with `W-TS = 2`. T2 logically came before T1, and everything is consistent.
+
+### Validation
+
+Validation must guarantee that only serializable schedules are allowed. Two flavours:
+
+| | Check against | Note |
+|---|---|---|
+| **Backward validation** | transactions that have **already committed** | |
+| **Forward validation** | **active** transactions that have not committed yet | The one worked through below |
+
+For **forward validation**, T1 (timestamp lower than T2's) is committing, and one of three conditions must hold for every active T2:
+
+1. **T1 finishes its whole write phase before T2 starts its read phase.** They do not overlap at all: it is just a serial order.
+2. **T1 finishes its write phase before T2 starts its write phase, and $WriteSet(T_1) \cap ReadSet(T_2) = \emptyset$.** T1 did not change anything T2 read.
+3. **T1 finishes its read phase before T2 finishes its read phase, and T1's write set overlaps neither T2's read set nor T2's write set:** $WriteSet(T_1) \cap ReadSet(T_2) = \emptyset$ and $WriteSet(T_1) \cap WriteSet(T_2) = \emptyset$.
+
+(The slides show a subtle case-2 example: when T1 reads and writes `A` and T2 reads `A`, T1 must abort *even though T2 has not modified the database yet*, because T2 read an object T1 wants to change. If T2 had already finished first, T1 is fine, since T2 commits logically before T1.)
+
+### Write phase and trade-offs
+
+To install changes you can use **serial commits** (a global latch lets one transaction be in validation/write at a time) or **parallel commits** (fine-grained latches taken in key order to avoid deadlocks).
+
+OCC shines when conflicts are rare: all transactions are read-only (the ideal), or they touch disjoint data. Its downsides: copying data into workspaces is expensive; validation/write can become a bottleneck; and **aborts are more wasteful than in 2PL**, since they only happen after the work is done.
+
+## The phantom problem
+
+So far we assumed a fixed set of objects. Real transactions insert and delete. Consider:
+
+```sql
+-- T1
+SELECT COUNT(*) FROM people WHERE status = 'paid';   -- returns 99
+-- T2 (in between)
+INSERT INTO people VALUES (101, 'DJCache', 'paid');  -- commits
+-- T1 again
+SELECT COUNT(*) FROM people WHERE status = 'paid';   -- returns 100
+```
+
+T1 locked the 99 rows that **existed**, not the 100th that **did not exist yet**. This is a **phantom read**: a transaction re-scans a range and finds new or missing rows. Conflict serializability on individual objects only guarantees serializability if the set of objects is fixed.
+
+There are four ways to deal with it:
+
+| Approach | Idea | How common |
+|---|---|---|
+| **Lock everything** | Lock the whole table or every page | Common |
+| **Re-execute scans** | Remember each query's `WHERE` clause; at commit, re-run the scan and compare | Rare |
+| **Predicate locking** | Lock the *predicate* (`status = 'paid'`) in S mode for reads and X mode for writes; conflicts if predicates overlap. Proposed in System R | Rare |
+| **Index locking** | Lock key ranges in an index (a practical special case of predicate locking) | Less common than lock-everything, but the usual precise approach |
+
+### Index locking
+
+If there is an index on `status`, the transaction locks the index range containing `'paid'`. If no such key exists, it locks the place where one **would be**. There are several granularities:
+
+![Key-range locking in a B+Tree leaf](images/key-range-locks.svg){#fig-range fig-alt="A leaf with keys 10, 12, 14, 16 and gaps between them. Bars show a key-value lock on 14, a gap lock between 14 and 16, a next-key lock covering 14 and the gap after it, and a prior-key lock covering the gap before 14 and 14."}
+
+- **Key-value lock**: one key (needs "virtual keys" for values that do not exist).
+- **Gap lock**: the gap between two adjacent keys.
+- **Key-range lock**: a key plus the gap before (prior-key) or after (next-key) it.
+- **Hierarchical locking**: take wider range locks with intention modes (like `IX` on `[10, 16)` plus `X` on a narrower range) to reduce trips to the lock manager.
+
+## Isolation levels
+
+Serializability is the ideal, but it may allow too little concurrency. A DBMS can offer **weaker isolation levels**, trading anomalies for parallelism. From strongest to weakest:
+
+| Level | Dirty read | Unrepeatable read | Lost update | Phantom |
+|---|---|---|---|---|
+| **SERIALIZABLE** | No | No | No | No |
+| **REPEATABLE READ** | No | No | No | Maybe |
+| **READ COMMITTED** | No | Maybe | Maybe | Maybe |
+| **READ UNCOMMITTED** | Maybe | Maybe | Maybe | Maybe |
+
+In the locking world, each level is "strong strict 2PL, with something removed":
+
+- **SERIALIZABLE**: strong strict 2PL plus phantom protection (e.g. index locks).
+- **REPEATABLE READ**: the same, **without** phantom protection.
+- **READ COMMITTED**: the same, but **S locks are released immediately** after the read.
+- **READ UNCOMMITTED**: no S locks at all, so dirty reads are possible.
+
+You choose with `SET TRANSACTION ISOLATION LEVEL ...` or `BEGIN TRANSACTION ISOLATION LEVEL ...` before the first query (not every system supports every level in every setup, such as replicated ones). There is also an **access mode** hint, `READ ONLY` or `READ WRITE` (the default), which some systems exploit to optimise.
+
+The default is not always serializable. From the slides:
+
+| DBMS | Default | Maximum |
+|---|---|---|
+| PostgreSQL | READ COMMITTED | SERIALIZABLE |
+| MySQL | REPEATABLE READ | SERIALIZABLE |
+| MS SQL Server | READ COMMITTED | SERIALIZABLE |
+| Oracle | READ COMMITTED | SNAPSHOT ISOLATION |
+| IBM DB2 | CURSOR STABILITY | SERIALIZABLE |
+| CockroachDB, VoltDB | SERIALIZABLE | SERIALIZABLE |
+| Google Spanner | STRICT SERIALIZABLE | STRICT SERIALIZABLE |
+| YugabyteDB | SNAPSHOT ISOLATION | SERIALIZABLE |
+
+So on many popular systems, your transactions are **not serializable unless you ask**. A good thing to know before relying on an invariant.
+
+# Part 4: Multi-version concurrency control (MVCC)
+
+## The core idea
+
+Locking means readers and writers get in each other's way. MVCC avoids that by never overwriting in place:
+
+> The DBMS keeps **multiple physical versions** of one logical object. A write creates a **new version**. A read sees the newest version that existed **when the transaction started**.
+
+So **writers do not block readers, and readers do not block writers**. If old versions are never garbage collected, you even get **time-travel queries**. The idea dates from a 1978 MIT PhD dissertation; the first implementations were Rdb/VMS and InterBase at DEC in the early 1980s, both by Jim Starkey (Rdb became Oracle Rdb; InterBase was open-sourced as Firebird).
+
+Each version carries a **begin-ts** and an **end-ts**. A transaction with timestamp $TS$ sees the version where $begin\text{-}ts \le TS < end\text{-}ts$ (my phrasing of the visibility rule; the slides' figures are "illustrative only").
+
+![Two versions of A along a timeline](images/mvcc-timeline.svg){#fig-mvcc fig-alt="Version A0 covers timestamps 0 to 2 and version A1 covers 2 to infinity. T1 with timestamp 1 reads A0, T2 with timestamp 2 writes A1, and a later transaction reads A1."}
+
+Following the slides' first example: T1 (ts 1) reads `A` twice while T2 (ts 2) writes it. T2 creates version `A1` and sets `A0`'s end-ts to 2. T1 keeps reading `A0`, a consistent snapshot, even after T2 commits.
+
+The second example shows write behaviour: T1 writes `A` (creating `A1`, not yet committed). T2 tries to write `A`, **detects an uncommitted change** by T1, and aborts (first writer wins). T1 can re-read its own `A1`, and commits. A **transaction status table** records which transactions are active, committed, or aborted, so readers can tell whether a version's creator has committed.
+
+## Snapshot isolation and write skew
+
+**Snapshot isolation (SI)** is the isolation level MVCC naturally provides: a transaction sees a consistent snapshot of the database as of when it started, with no torn writes from active transactions. If two transactions update the *same* object, the conflict is resolved (the slides say "last writer wins"; systems typically abort one).
+
+SI is **not** serializable. It is vulnerable to the **write skew anomaly**. The slides' picture: a bag of marbles, some black and some white.
+
+- **Txn 1**: change all white marbles to black.
+- **Txn 2**: change all black marbles to white.
+
+Serially, the result is all one colour (whichever ran second flips everything the first made). With SI, **both** transactions work on the same snapshot, and they write *different* marbles, so there is no write-write conflict to detect. Each flips its own set, and the marbles just swap colours: an outcome no serial order could produce.
+
+## MVCC is a family of design decisions
+
+MVCC "completely affects how the DBMS manages transactions and the database". Five decisions define a system:
+
+1. Concurrency control protocol
+2. Version storage
+3. Garbage collection
+4. Index management
+5. Deletes
+
+### 1. Concurrency control protocol
+
+MVCC is a *layer* over a protocol you already know:
+
+- **Timestamp ordering** (assign timestamps that determine the serial order),
+- **OCC** (private workspaces for new versions, validate at commit),
+- **2PL** (take locks on the physical version before reading or writing a logical tuple).
+
+For MV-2PL, in the slides' example, T1 writes `A1`; T2 reads `A0` (because T1 has not committed), but when it tries to write it **stalls** until T1 commits, and only then creates `A2`.
+
+### 2. Version storage
+
+A **version chain** per logical tuple, linked by pointer fields, lets the DBMS find the version visible to a given transaction. **Indexes always point to the head of the chain.** Three schemes decide where and what to store:
+
+![Three ways to store versions of tuple A](images/version-storage.svg){#fig-storage fig-alt="Append-only keeps all versions in the main table. Time-travel keeps the newest in the main table and old versions in a separate table. Delta keeps the newest in the main table and only changed columns in a delta segment."}
+
+- **Append-only**: all versions live in the same table, intermixed with other tuples. Common.
+- **Time-travel**: the newest version stays in the main table; on each update the *current* version is copied to a separate time-travel table and the master is overwritten. Rare.
+- **Delta**: only the changed columns are copied into a delta space, and the master is overwritten. Old versions are rebuilt by applying deltas **in reverse**. Less common than append-only, but popular in newer systems (see the table at the end).
+
+**Chain order** is another decision: **oldest-to-newest (O2N)** appends new versions at the end of the chain, so lookups walk the chain; **newest-to-oldest (N2O)** puts the newest first, so you do not walk the chain if you want the latest (the usual case), but the index pointers must be updated for each new version.
+
+### 3. Garbage collection
+
+Old versions pile up. A version is **reclaimable** if no active transaction can see it, or if its creator aborted. The two design questions: *how do we find expired versions*, and *when is it safe to reclaim them*.
+
+- **Tuple-level GC** examines tuples directly.
+    - **Background vacuuming**: separate threads periodically scan the table (a dirty-block bitmap helps skip untouched pages). Works with any storage.
+    - **Cooperative cleaning**: worker threads reclaim versions as they walk a version chain. Only works with O2N.
+- **Transaction-level GC**: each transaction remembers its own old versions, and hands them to a vacuum worker at commit or abort, so the DBMS never scans tuples to figure out visibility.
+
+A tiny example (mine, using the numbers on the slides): versions `A100` (valid 1 to 9), `B100` (1 to 9) and `B101` (10 to 20), with active transactions at timestamps 12 and 25. A transaction at 12 sees `B101` (since $10 \le 12 < 20$). Nobody active can see `A100` or `B100` (their end-ts of 9 is before the oldest active transaction at 12), so those two can be reclaimed.
+
+### 4. Index management
+
+- The **primary key index** points to the head of the version chain. How often it must be updated depends on whether new versions are created per update. Updating a primary key attribute is treated as a **delete followed by an insert**.
+- **Secondary indexes** are trickier. Two pointer styles: **logical pointers** (a fixed identifier per tuple, such as the primary key or a tuple id; needs an extra lookup) or **physical pointers** (the address of the chain head; updating the version may mean updating every secondary index).
+
+Indexes usually do not store version information next to keys (an exception: index-organised tables like MySQL's). That leads to the **duplicate key problem**: the same key may point to different logical tuples in different snapshots. Imagine: T1 (ts 10) reads `A`. T2 (ts 20) updates then deletes `A`, T3 (ts 30) inserts a new `A`. Now the index has entries for several tuples called "A", and a lookup by T1 must still find *its* `A1`. So index structures must **support non-unique keys**, unique constraints need an atomic check-then-insert, and a lookup may return multiple entries, each of which the worker follows to find the right visible version.
+
+### 5. Deletes
+
+A tuple may be physically removed only when **all of its versions are invisible**. In the meantime, mark it **logically deleted** after the newest version:
+
+- **Deleted flag**: in the tuple header or a separate column.
+- **Tombstone tuple**: an empty physical version marking the deletion (kept in a separate pool to save space).
+
+## Who does what
+
+From the slides:
+
+| DBMS | Protocol | Version storage | Garbage collection | Indexes |
+|---|---|---|---|---|
+| Oracle | MV2PL | Delta | Vacuum | Logical |
+| PostgreSQL | MV-2PL / MV-TO | Append-only | Vacuum | Physical |
+| MySQL (InnoDB) | MV-2PL | Delta | Vacuum | Logical |
+| MS SQL Server Hekaton | MV-OCC | Append-only | Cooperative | Physical |
+| SingleStore | MV-OCC | Delta | Vacuum | Physical |
+| SAP HANA | MV-2PL | Time-travel | Hybrid | Logical |
+| DuckDB | MV-OCC | Delta | Transaction-level | Logical |
+| HyPer | MV-OCC | Delta | Transaction-level | Logical |
+| CockroachDB | MV-2PL | Delta (LSM) | Compaction | Logical |
+
+MVCC is the most widely used scheme in DBMSs. Even systems that do not support multi-statement transactions (for example NoSQL stores) use it.
+
+# Cheat sheet
+
+| Topic | Remember |
+|---|---|
+| ACID | Atomicity and durability: logging. Isolation: concurrency control. Consistency: constraints |
+| Conflict | Different txns, same object, at least one write |
+| Anomalies | Unrepeatable read (R-W), dirty read (W-R), lost update (W-W), phantom (scan-W), write skew |
+| Conflict serializable | Dependency graph has **no cycle** |
+| Locks vs latches | Locks protect database contents for a transaction; latches protect in-memory structures briefly |
+| 2PL | Grow, then shrink; never acquire after the first release |
+| Strong strict 2PL | Release everything at commit/abort: no cascading aborts |
+| Deadlock detection | Waits-for graph, find cycles, abort a victim |
+| Deadlock prevention | Wait-die and wound-wait: waits go one direction only |
+| Intention locks | IS, IX, SIX on ancestors; lock top-down; IX conflicts with S |
+| OCC | Read (workspace), validate, write; great when conflicts are rare |
+| Phantoms | Fix with index/key-range locks (or predicate locks) |
+| Isolation levels | Serializable, repeatable read, read committed, read uncommitted |
+| MVCC | New version per write; readers see their snapshot; no reader-writer blocking |
+| Snapshot isolation | Consistent snapshot per txn, but allows write skew |
+| Version storage | Append-only, time-travel, delta |
+| GC | Tuple-level (vacuum, cooperative) or transaction-level |
+| Deletes | Deleted flag or tombstone, physical removal when no version is visible |
+
+## References
+
+- [Concurrency Control Theory slides](https://15445.courses.cs.cmu.edu/fall2025/slides/17-concurrencycontrol.pdf)
+- [Two-Phase Locking slides](https://15445.courses.cs.cmu.edu/fall2025/slides/18-twophaselocking.pdf)
+- [Timestamp Ordering slides](https://15445.courses.cs.cmu.edu/fall2025/slides/19-timestampordering.pdf)
+- [Multi-Versioning slides](https://15445.courses.cs.cmu.edu/fall2025/slides/20-multiversioning.pdf)
+- [CMU 15-445/645 course site](https://15445.courses.cs.cmu.edu/)
+- Previous posts: [Buffer pool](../buffer-pool/index.qmd), [Indexes](../indexes/index.qmd), [Sorting, aggregations and joins](../sorting-aggregations-joins/index.qmd), [Query execution and optimization](../query-execution-optimization/index.qmd)
