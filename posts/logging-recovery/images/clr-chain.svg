@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b03a2e"/></marker>
+  </defs>
+
+  <!-- undoNextLSN arcs -->
+  <path d="M545,130 Q368,30 191,130" fill="none" stroke="#b03a2e" stroke-width="2" marker-end="url(#r)"/>
+  <text x="368" y="62" text-anchor="middle" fill="#b03a2e" font-size="12">undoNextLSN = 002</text>
+  <path d="M663,130 Q368,-20 73,130" fill="none" stroke="#b03a2e" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <text x="368" y="26" text-anchor="middle" fill="#b03a2e" font-size="12">undoNextLSN = 001 (from CLR-002)</text>
+
+  <!-- records -->
+  <rect x="20" y="130" width="106" height="62" rx="4" fill="#fff" stroke="#888"/>
+  <text x="73" y="152" text-anchor="middle" font-weight="bold">001</text><text x="73" y="170" text-anchor="middle">T1 BEGIN</text>
+
+  <rect x="138" y="130" width="106" height="62" rx="4" fill="#fff" stroke="#888"/>
+  <text x="191" y="152" text-anchor="middle" font-weight="bold">002</text><text x="191" y="170" text-anchor="middle">UPDATE A</text><text x="191" y="184" text-anchor="middle">30 → 40</text>
+
+  <rect x="256" y="130" width="106" height="62" rx="4" fill="#fff" stroke="#888"/>
+  <text x="309" y="152" text-anchor="middle" font-weight="bold">003</text><text x="309" y="170" text-anchor="middle">UPDATE B</text><text x="309" y="184" text-anchor="middle">10 → 24</text>
+
+  <rect x="374" y="130" width="106" height="62" rx="4" fill="#ffe9cc" stroke="#d6a25a"/>
+  <text x="427" y="152" text-anchor="middle" font-weight="bold">011</text><text x="427" y="170" text-anchor="middle">T1 ABORT</text>
+
+  <rect x="492" y="130" width="106" height="62" rx="4" fill="#fde8e6" stroke="#b03a2e" stroke-width="2"/>
+  <text x="545" y="152" text-anchor="middle" font-weight="bold">026 CLR-003</text><text x="545" y="170" text-anchor="middle">B</text><text x="545" y="184" text-anchor="middle">24 → 10</text>
+
+  <rect x="610" y="130" width="106" height="62" rx="4" fill="#fde8e6" stroke="#b03a2e" stroke-width="2"/>
+  <text x="663" y="152" text-anchor="middle" font-weight="bold">027 CLR-002</text><text x="663" y="170" text-anchor="middle">A</text><text x="663" y="184" text-anchor="middle">40 → 30</text>
+
+  <rect x="728" y="130" width="106" height="62" rx="4" fill="#e3f6e3" stroke="#2f8f4e"/>
+  <text x="781" y="152" text-anchor="middle" font-weight="bold">028</text><text x="781" y="170" text-anchor="middle">T1 TXN-END</text>
+
+  <!-- prevLSN arcs -->
+  <path d="M191,192 Q132,222 73,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <path d="M309,192 Q250,222 191,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <path d="M427,192 Q368,222 309,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <path d="M545,192 Q486,222 427,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <path d="M663,192 Q604,222 545,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <path d="M781,192 Q722,222 663,192" fill="none" stroke="#888" marker-end="url(#a)"/>
+  <text x="430" y="248" text-anchor="middle" fill="#666">grey arrows: prevLSN, the per-transaction chain</text>
+  <text x="430" y="272" text-anchor="middle" fill="#444">Undo walks 003 then 002 (via the red arrows) and logs what it did. CLRs themselves are never undone.</text>
+</svg>

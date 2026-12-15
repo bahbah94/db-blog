@@ -1,0 +1,324 @@
+---
+title: "Logging and Recovery: Surviving a Crash with WAL and ARIES"
+subtitle: "What the database writes down while it runs, and how it uses those notes to put everything back after the power goes out"
+author: "Randall Kharkrang"
+date: "2026-12-15"
+categories: [databases, logging, recovery, write-ahead-log, aries, checkpoints, cmu-15445]
+description: "Steal and force, shadow paging, write-ahead logging, group commit, LSNs, compensation log records, fuzzy checkpoints, and the three ARIES recovery phases walked through by hand."
+image: images/aries-phases.svg
+---
+
+::: {.callout-note appearance="simple"}
+**Slides this post is based on:** [Database Logging](https://15445.courses.cs.cmu.edu/fall2025/slides/21-logging.pdf) and [Database Recovery](https://15445.courses.cs.cmu.edu/fall2025/slides/22-recovery.pdf) from CMU 15-445/645 (Prof. Andy Pavlo).
+
+The ideas are from those slides. The diagrams, the extra examples and the way I explain things are mine, so mistakes are mine too. Where I made up an example instead of using the slides' one, I say so.
+:::
+
+The [previous post](../transactions-concurrency-control/index.qmd) was about the I in ACID: making concurrent transactions behave as if they ran one at a time. That left two letters. Atomicity says a transaction either happens completely or not at all. Durability says that once the database tells you "committed", the change survives. Concurrency control does nothing for either of them. A perfectly serializable schedule is still lost if the machine loses power half a second later.
+
+So this post is about the boring-sounding, very important machinery that makes a database trustworthy: the log, and the algorithm that reads it after a crash.
+
+# Part 1: Why this is hard
+
+## Memory is fast, disk is where the truth lives
+
+From the [buffer pool post](../buffer-pool/index.qmd): the DBMS does not edit pages on disk. It copies them into memory, modifies them there, and writes them back later. This is what makes databases fast, and it is also the whole problem. At any moment, memory holds changes that disk does not know about, and a crash throws memory away.
+
+Two obligations fall out of that:
+
+- If the DBMS told someone a transaction committed, its changes must be there after a restart, even if the pages were never written back. That is **redo**: replay the effects of committed work.
+- If a transaction had not committed when we crashed (or aborted), none of its changes may be visible, even if some dirty pages did make it to disk. That is **undo**: remove the effects of unfinished work.
+
+Which of these you actually need depends on two decisions the buffer pool makes.
+
+## Steal and force
+
+**Steal** is about eviction. Can the buffer pool evict a dirty page that belongs to an *uncommitted* transaction, overwriting the last committed version on disk? If yes, that is a STEAL policy. If no, NO-STEAL.
+
+**Force** is about commit. Must every page the transaction modified be written to disk before the commit returns? If yes, FORCE. If not, NO-FORCE.
+
+![The four combinations and what each one costs](images/steal-force.svg){#fig-steal-force fig-alt="A two by two grid. No-steal and force needs neither undo nor redo. Steal and force needs undo. No-steal and no-force needs redo. Steal and no-force needs both and is fastest at runtime."}
+
+Think of what each combination buys you. NO-STEAL + FORCE is wonderful for recovery: an aborted transaction never touched disk, so there is nothing to undo, and a committed one was flushed, so there is nothing to redo. It is also awful in practice. A transaction that modifies more pages than fit in memory simply cannot run, and every commit has to wait for a pile of random page writes.
+
+STEAL + NO-FORCE is the opposite. It is the fastest thing while the system is running, because pages go to disk whenever convenient and commit does not wait for them. The price is that recovery now has real work to do: undo for the stolen pages, redo for the pages that were never forced. Almost every DBMS makes this trade, and the rest of the post is about paying that price cheaply.
+
+## Shadow paging: the approach that mostly lost
+
+Before getting to the winner, it is worth seeing the NO-STEAL + FORCE design done properly, because it is clever.
+
+Shadow paging keeps two versions of the database. The **master** contains only committed changes. When a transaction wants to modify a page, the DBMS copies the page first and edits the copy, tracked in a **shadow** page table. Readers keep using the master. To commit, flush the changed pages and the shadow table, then overwrite one pointer (the DB root) so that the shadow becomes the new master.
+
+![Shadow paging: the commit is a single pointer swap](images/shadow-paging.svg){#fig-shadow fig-alt="Two panels. Before commit, the root points at the master page table and a shadow table points at a copy of page 2. After commit, the root points at the shadow table, which is now the master."}
+
+Recovery is trivially easy. Undo means throw away the shadow pages and leave the root alone. Redo is not needed at all, because commit was a single atomic pointer write.
+
+The catch is everything around it:
+
+- Copying a whole page table per transaction is expensive. LMDB gets around this by making the page table a B+Tree and copying only the path to the changed leaf.
+- Commit has to flush every updated page, the table, and the root. Those are random writes.
+- Pages get scattered across the disk, which hurts sequential scans.
+- You need garbage collection for dead pages.
+- Typically one writer at a time, or writers in batches.
+
+SQLite did something similar in a different shape before 2010, called **rollback mode**: before overwriting a page, copy the original into a separate journal file. If you restart and find a journal, you copy the old pages back. It is the same trade (cheap recovery, expensive normal operation). The fix we want is a way to turn random writes into sequential ones and to avoid writing whole pages for tiny changes.
+
+# Part 2: Write-ahead logging
+
+## The idea
+
+Keep a separate file, the **write-ahead log** (WAL), that records what each transaction changes. Append-only, so the writes are sequential, and it only needs the *change*, not the whole page. The rule that gives it its name:
+
+> A log record describing a change must be on stable storage *before* the changed page is written to its final place on disk.
+
+Together with the commit rule, there are three things the DBMS promises:
+
+1. A transaction's log records are staged in memory first (usually backed by the buffer pool).
+2. Before a dirty page is written back, every log record that touched it must already be on disk.
+3. A transaction is not committed until all its log records, up to and including the COMMIT record, are on disk. Only then do we reply to the application.
+
+That is what makes STEAL + NO-FORCE safe. If a dirty page of an uncommitted transaction is stolen, the log has its old value, so undo is possible. If a committed transaction's page was never forced, the log has its new value, so redo is possible. Each record carries both: transaction id, object id, a before value (for undo) and an after value (for redo).
+
+![The WAL protocol, with the three steps that matter](images/wal-protocol.svg){#fig-wal fig-alt="Memory holds a buffer pool of dirty pages and a WAL buffer. Disk holds data pages and the log file. Step 1 puts log records into the WAL buffer, step 2 flushes the buffer to the log at commit, and step 3 lets a page go to disk only if its pageLSN is no greater than the flushedLSN."}
+
+A concrete run, straight from the slides. Transaction T1 does `W(A)` (1 to 8), `W(B)` (5 to 9), then commits. The log buffer ends up as:
+
+```
+<T1 BEGIN>
+<T1, A, 1, 8>
+<T1, B, 5, 9>
+<T1 COMMIT>
+```
+
+Once that tail is flushed the application can be told "done", even though neither `A` nor `B` has been written to its data page. If we crash right there, everything needed to restore T1 is in the log.
+
+## Group commit
+
+Flushing the log on every commit sounds fine until you have thousands of transactions per second, each paying for a synchronous disk write. Almost every system therefore batches. Transactions append to a shared log buffer, and the buffer is flushed when it fills up or when a small timeout passes (the slides mention 5 ms as an example). All the commits whose records are in that flush are acknowledged together.
+
+![Group commit: one fsync covers many commits](images/group-commit.svg){#fig-group fig-alt="A WAL buffer containing interleaved records of T1 and T2, ending in both commits, flushed to disk with a single write."}
+
+You are trading a tiny bit of latency for the first transaction in the batch against a lot of throughput for everybody. One tiny note from the slides that is easy to miss: a system with append-only MVCC does not strictly need undo information in the log, since old versions are already kept in the table itself.
+
+## What goes into a log record?
+
+"The change" can be described at three levels. Take `UPDATE foo SET val = 'XYZ' WHERE id = 1;`:
+
+| Scheme | What is logged | Example for the update |
+|---|---|---|
+| **Physical** | Byte-level changes to a specific page, like a `git diff` | `<T1, Table=X, Page=99, Offset=1024, Before=ABC, After=XYZ>`, plus a similar record for each index page touched |
+| **Logical** | The high-level operation | `<T1, Query="UPDATE foo SET val=XYZ WHERE id=1">` |
+| **Physiological** | Physical to a page, logical within it. Page id and slot number instead of byte offsets | `<T1, Table=X, Page=99, Slot=1, Before=ABC, After=XYZ>` |
+
+Logical records are small, which is attractive. But they are hard to recover from. If transactions ran concurrently at a lower isolation level, you cannot easily tell how far a half-finished query had gotten before the crash, and recovery means re-running every query. Physical logging is exact but verbose and tied to the page layout. Physiological is the usual middle ground: it doesn't care how the rest of the page is organised, and records stay compact.
+
+Since the log already is a complete, ordered history of changes, it can feed other systems too. **Change data capture** reads the WAL (or uses triggers or timestamps) to push changes to external stores. The WAL is the first of the three approaches the slides list, the other two being triggers and timestamps.
+
+One footnote for log-structured systems (the LSM family): they have no dirty pages in the usual sense, because any page read from disk is immutable. They buffer writes in a memtable and still keep a separate WAL to rebuild the memtable after a crash.
+
+## Checkpoints, the simple version
+
+The log grows forever, and after a crash you would have to replay all of it. A **checkpoint** gives a point before which we know everything is safely on disk, so the log before it can be ignored or truncated. The straightforward blocking version:
+
+1. Pause all queries.
+2. Flush the in-memory WAL records to disk.
+3. Flush every dirty page in the buffer pool.
+4. Write a `<CHECKPOINT>` record to the log and flush it.
+5. Resume.
+
+On recovery you start at the checkpoint. A transaction that committed before it, like T1 in the slides' example, is ignored. A transaction that committed after it must be redone. A transaction still running at the crash must be undone.
+
+The problems are obvious: stalling the whole system is painful, and scanning the log for uncommitted transactions is slow. How often to checkpoint is a tuning decision. Too often and you spend your time flushing buffers. Too rarely and the checkpoint itself is large and slow, and recovery takes a long time. It depends on how long you can afford to be down.
+
+The next part fixes both problems.
+
+# Part 3: ARIES
+
+ARIES (Algorithms for Recovery and Isolation Exploiting Semantics) is the recovery design IBM Research built in the early 1990s for DB2. Real systems rarely match the paper exactly, but they are close enough that learning it teaches you most of what you need. Three ideas hold it together:
+
+1. **Write-ahead logging** with STEAL + NO-FORCE, as above.
+2. **Repeat history during redo.** After a crash, first bring the database back to the *exact* state it was in at the crash, including the changes of transactions that will end up rolled back. Then undo the losers.
+3. **Log changes made during undo.** So that undo itself is protected against another crash.
+
+The slides assume a simplified setting: log records fit in a page, disk writes are atomic, tuples are single-versioned under strong strict 2PL, physical log records, and no index logging. I'll do the same.
+
+## Log sequence numbers
+
+Every log record gets a log sequence number (LSN), unique and increasing in the order changes happened. A handful of other counters are derived from them:
+
+| Name | Where it lives | Meaning |
+|---|---|---|
+| `flushedLSN` | memory | the last LSN that has reached the log on disk |
+| `pageLSN` | in each data page | LSN of the newest record that updated this page |
+| `recLSN` | dirty page table | LSN of the *oldest* update since the page was last written to disk |
+| `lastLSN` | active transaction table | latest log record written by transaction Ti |
+| `MasterRecord` | disk | LSN of the latest completed checkpoint |
+
+These make the WAL rule checkable with one comparison. Before writing page $x$ to disk:
+
+$$ pageLSN_x \le flushedLSN $$
+
+![A page can be written only if its pageLSN is already in the flushed part of the log](images/lsn-bookkeeping.svg){#fig-lsn fig-alt="A row of log records 1 to 8 where 1 to 5 are on disk and 6 to 8 are memory only, with flushedLSN at 5. Page X has pageLSN 4 and may be written. Page Y has pageLSN 7 and must wait."}
+
+If a page has `pageLSN = 7` and the log is only flushed up to 5, writing the page would put a change on disk whose log record might be lost. So we flush the log first, then the page. After every modification we update the page's `pageLSN`, and after every log flush we update `flushedLSN`.
+
+## Commit and abort
+
+**Commit**: write a COMMIT record, then flush the log up to and including it. Those are sequential synchronous writes, with many records per log page. Once that succeeds, the transaction is committed and we can answer the application. Later, a TXN-END record marks that no more records for this transaction will ever appear. TXN-END doesn't have to be flushed right away.
+
+**Abort** is where it gets interesting, because the DBMS has to undo changes that may already be on disk. First, every record gets one more field, `prevLSN`, the previous LSN of the same transaction. That threads each transaction's records into a backward linked list, so we can walk exactly its changes without scanning the log. (The locks are held until the rollback is finished.)
+
+Abort algorithm:
+
+1. Write an ABORT record.
+2. Walk the transaction's updates in reverse. For each one, write a **compensation log record** (CLR) describing the reversal, and restore the old value.
+3. Write TXN-END and release locks.
+
+The CLR is the piece worth pausing on. It has all the fields of an update record plus an `undoNextLSN`: the LSN of the next record that still needs to be undone for this transaction.
+
+![An abort, with the CLRs that record the undo](images/clr-chain.svg){#fig-clr fig-alt="A row of log records for T1: begin, two updates, abort, two CLRs and txn-end, with prevLSN arrows underneath and undoNextLSN arrows above."}
+
+Here is the slides' example as a log. T1 updated `A` (30 to 40) and `B` (10 to 24), then aborted:
+
+| LSN | prevLSN | Type | Object | Before | After | undoNextLSN |
+|---|---|---|---|---|---|---|
+| 001 | nil | BEGIN | | | | |
+| 002 | 001 | UPDATE | A | 30 | 40 | |
+| 003 | 002 | UPDATE | B | 10 | 24 | |
+| 011 | 003 | ABORT | | | | |
+| 026 | 011 | CLR-003 | B | 24 | 10 | 002 |
+| 027 | 026 | CLR-002 | A | 40 | 30 | 001 |
+| 028 | 027 | TXN-END | | | | nil |
+
+Notice the CLR for 003 points at 002, because that is what is left to undo. The CLRs go into the in-memory WAL buffer, and the DBMS doesn't have to wait for them to be flushed before telling the application it aborted. And CLRs are never undone themselves. Why this matters will become clear in a moment.
+
+## Fuzzy checkpoints
+
+The blocking checkpoint above stalls everything. A "slightly better" version pauses only writers while flushing dirty pages and records two tables describing the state at that moment:
+
+- **Active Transaction Table (ATT)**: one entry per running transaction with its `txnId`, status (Running, Committing, or Candidate for Undo) and `lastLSN`. Removed when TXN-END is written.
+- **Dirty Page Table (DPT)**: one entry per dirty page in the buffer pool, with its `recLSN`, the LSN of the oldest record that dirtied it since it was last flushed. This tells us whether the page's changes came before or after a given point in the log.
+
+Still stalls writers, though. The real answer is a **fuzzy checkpoint**: let transactions carry on while the checkpoint is written, and don't force any dirty pages out at all. The log just gets two records:
+
+- `CHECKPOINT-BEGIN` marks the start.
+- `CHECKPOINT-END` contains the ATT and DPT as they were when the checkpoint *began*.
+
+When the checkpoint finishes, the LSN of the BEGIN record goes into the MasterRecord. A transaction that starts after BEGIN is not in the ATT in the END record, which is fine, because recovery will scan forward from BEGIN and meet it anyway.
+
+![A fuzzy checkpoint: the system keeps working while the checkpoint is written](images/fuzzy-checkpoint.svg){#fig-fuzzy fig-alt="A log with CHECKPOINT-BEGIN at 007 and CHECKPOINT-END at 010, with other transactions' records between them. The MasterRecord points at 007 and the END record carries the ATT and DPT."}
+
+The name "fuzzy" is honest: the snapshot is not a consistent picture of any one instant. That's acceptable because it is only a hint about where to start, and redo is idempotent anyway.
+
+## The three phases of recovery
+
+After a restart, ARIES runs three passes over the log:
+
+![The three phases and how far back each one looks](images/aries-phases.svg){#fig-phases fig-alt="A log timeline with markers for oldest record of an active transaction, smallest recLSN, last checkpoint begin, and the crash. Analysis scans forward from the checkpoint. Redo scans forward from the smallest recLSN. Undo walks backward to the oldest record of a transaction active at the crash."}
+
+### 1. Analysis
+
+Start at the last checkpoint (found via the MasterRecord) and scan forward to the end of the log, rebuilding the ATT and DPT:
+
+- On a TXN-END record, remove that transaction from the ATT.
+- On any other record, if the transaction is not in the ATT, add it with status Undo candidate (U). On a COMMIT, change its status to Committing (C).
+- On an update record, if the page is not in the DPT, add it with `recLSN` = this record's LSN.
+
+When it finishes, the ATT says which transactions were active at the crash and the DPT says which dirty pages might not have reached disk. The slides have a small trace, which I reproduce because it makes the table updates concrete. The log has `010: CHECKPOINT-BEGIN`, `020: T96 update A→P33`, `030: CHECKPOINT-END` with `ATT={T96,T97}`, `DPT={P20}` (recLSN 008), `040: T96 COMMIT`, `050: T96 TXN-END`, then a crash:
+
+| After LSN | ATT | DPT |
+|---|---|---|
+| 020 | (T96, U) | (P33, 020) |
+| 030 | (T96, U), (T97, U) | (P33, 020), (P20, 008) |
+| 040 | (T96, C), (T97, U) | (P33, 020), (P20, 008) |
+| 050 | (T97, U) | (P33, 020), (P20, 008) |
+
+T96 finished and left the table. T97 is still a Candidate for Undo.
+
+### 2. Redo
+
+Now repeat history. Scan forward from the log record with the **smallest `recLSN` in the DPT**, and reapply every update record and every CLR, including those of transactions that will be undone. That feels backwards the first time you see it, but it is what keeps the state simple: after redo the database is exactly as it was at the crash, and undo then deals with a state we fully understand.
+
+You can skip a record when:
+
+- its page is not in the DPT (the page was already flushed), or
+- the page is in the DPT but the record's LSN is smaller than the page's `recLSN` (we can tell without reading the page), or
+- the record's LSN is $\le$ the page's `pageLSN` on disk (this one does require fetching the page).
+
+Redoing means reapplying the logged change and setting `pageLSN` to the record's LSN. Nothing is logged and nothing is forced to disk. At the end of the redo phase, write TXN-END for every transaction in status Committing and drop them from the ATT.
+
+### 3. Undo
+
+What's left in the ATT are the losers: transactions that were active at the crash and will never commit. Undo them in reverse LSN order. At each step pick the largest `lastLSN` among all transactions in the ATT, undo that record, write a CLR for it, and then continue from the record's `prevLSN` (or, if the record being looked at is itself a CLR, from its `undoNextLSN`). When a transaction has nothing left, write TXN-END.
+
+## Crashing in the middle of recovery
+
+Recovery must itself survive crashes, since the machine is not obviously going to be well-behaved while we restore it. The slides give the key observations: a crash during analysis needs nothing special (run recovery again), and a crash during redo is also just rerun, because redo is idempotent. The interesting one is undo, and that is where CLRs earn their keep.
+
+The slides walk through a full example with three transactions and two crashes. The numbers in their log are a bit inconsistent from slide to slide, so here is **my own smaller example** that shows the same behaviour.
+
+![Crash during undo: the CLR written before the crash keeps us from undoing the same change twice](images/crash-during-undo.svg){#fig-crash fig-alt="A log of records 12 to 21. Records 12 to 17 are normal operation. Records 18 and 19 are written by recovery number one, followed by a crash, then 20 and 21 written by recovery number two. Arrows show the undoNext pointers of the CLRs."}
+
+Setup: a checkpoint has just completed with an empty ATT and DPT. T1 and T2 run, T1 commits, T2 is still active when the machine dies after LSN 17.
+
+**Recovery #1.**
+
+- Analysis: T1 is in the ATT with status C (it has a COMMIT but no TXN-END), T2 has status U with `lastLSN = 17`. DPT has the pages for `A` (recLSN 13), `B` (15) and `C` (17).
+- Redo: replay 13, 15 and 17 (assume none of those pages made it to disk). T1 is a Committing transaction, so write `18: T1 TXN-END` and drop it.
+- Undo: T2's `lastLSN` is 17, so undo `C` and log `19: CLR-17, C 8→7, undoNext=15`. We crash right here, after 19 reached disk.
+
+**Recovery #2.**
+
+- Analysis: T2 is a candidate with `lastLSN = 19`.
+- Redo: replays 13, 15, 17 *and* the CLR at 19. After this, `C` is back to 7.
+- Undo: the record at `lastLSN` is a CLR, so there is nothing to reverse for it. Follow its `undoNext` to 15, undo `B` and log `20: CLR-15, B 2→1, undoNext=14`. 14 is T2's BEGIN, so the transaction is finished: `21: T2 TXN-END`.
+
+Without the CLR, the second run could not know that 17 was already undone, and would try to undo it again. Because the undo itself is logged and redone like any other change, recovery makes forward progress no matter how many times the machine falls over. That is the third ARIES idea in action.
+
+## Making recovery faster
+
+Two small things from the slides. During redo, the DBMS can assume it won't crash again and flush the recovered pages to disk in the background. During undo, it can roll back lazily: let new transactions in and undo a page's changes only when something wants to touch that page. And, a bit unhelpfully, the slides also suggest rewriting the application to avoid long-running transactions, because a long-running loser is the most expensive thing to undo.
+
+# Putting the policies together
+
+It is worth looking at the whole picture once. Almost every DBMS uses STEAL + NO-FORCE, which is the fastest at runtime and the slowest to recover from. WAL is what makes that safe, checkpoints bound how much log you have to look at, and ARIES is a specific, careful procedure for using all of it.
+
+| Piece | What it does |
+|---|---|
+| WAL + STEAL + NO-FORCE | Log first, pages later, commit without flushing data pages |
+| LSNs and `pageLSN` | Tell us whether a given log record is already reflected in a page |
+| `prevLSN` | Per-transaction backward chain so undo only visits that transaction's records |
+| CLRs and `undoNextLSN` | Log the undo, so it is never repeated and never itself undone |
+| Fuzzy checkpoint | Snapshot of ATT and DPT without stopping the world, as a hint for where recovery starts |
+| Analysis | Rebuild ATT and DPT from the last checkpoint |
+| Redo | Repeat history from the smallest `recLSN`, even for losers |
+| Undo | Roll back the transactions still in the ATT, writing CLRs |
+
+# Cheat sheet
+
+| Question | Short answer |
+|---|---|
+| What do undo and redo mean? | Undo removes effects of uncommitted work, redo reapplies effects of committed work |
+| What does STEAL allow? | Evicting a dirty page of an uncommitted txn |
+| What does FORCE require? | Flushing a txn's pages before commit |
+| Which policy do real systems use? | STEAL + NO-FORCE |
+| Shadow paging in one line | Edit copies, commit by swapping the root pointer; simple recovery, slow commits |
+| The WAL rule | Log record reaches disk before the page it describes |
+| When can a txn be acknowledged? | After its COMMIT record is on disk |
+| Group commit | Many commits share one log flush |
+| Physical / logical / physiological | Bytes / the query / page + slot |
+| Page eviction check | $pageLSN \le flushedLSN$ |
+| `recLSN` | Oldest LSN that dirtied a page since it was last flushed |
+| CLR | Log record describing an undo, with an `undoNextLSN`; never undone |
+| Fuzzy checkpoint | BEGIN and END records, END holds ATT + DPT as of BEGIN |
+| Analysis | Forward from the checkpoint: rebuild ATT and DPT |
+| Redo | Forward from the smallest `recLSN`: repeat everything |
+| Undo | Backward by `lastLSN`: roll back losers, log CLRs |
+| Crash during recovery | Analysis and redo: rerun. Undo: CLRs prevent double work |
+
+## References
+
+- [Database Logging slides](https://15445.courses.cs.cmu.edu/fall2025/slides/21-logging.pdf)
+- [Database Recovery slides](https://15445.courses.cs.cmu.edu/fall2025/slides/22-recovery.pdf)
+- [CMU 15-445/645 course site](https://15445.courses.cs.cmu.edu/)
+- Previous posts: [Buffer pool](../buffer-pool/index.qmd), [Indexes](../indexes/index.qmd), [Sorting, aggregations and joins](../sorting-aggregations-joins/index.qmd), [Query execution and optimization](../query-execution-optimization/index.qmd), [Transactions, concurrency control and MVCC](../transactions-concurrency-control/index.qmd)

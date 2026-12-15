@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 420" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <text x="300" y="36" text-anchor="middle" font-weight="bold" fill="#555">NO-STEAL</text>
+  <text x="620" y="36" text-anchor="middle" font-weight="bold" fill="#555">STEAL</text>
+  <text x="300" y="54" text-anchor="middle" font-size="12" fill="#777">dirty page of an uncommitted txn stays in memory</text>
+  <text x="620" y="54" text-anchor="middle" font-size="12" fill="#777">may be evicted and overwrite the old value on disk</text>
+
+  <text x="135" y="150" text-anchor="end" font-weight="bold" fill="#555">FORCE</text>
+  <text x="135" y="168" text-anchor="end" font-size="12" fill="#777">flush all changes</text>
+  <text x="135" y="184" text-anchor="end" font-size="12" fill="#777">before commit</text>
+  <text x="135" y="310" text-anchor="end" font-weight="bold" fill="#555">NO-FORCE</text>
+  <text x="135" y="328" text-anchor="end" font-size="12" fill="#777">commit does not</text>
+  <text x="135" y="344" text-anchor="end" font-size="12" fill="#777">wait for the pages</text>
+
+  <rect x="150" y="70" width="300" height="150" rx="8" fill="#e8f0ff" stroke="#8aa8d8"/>
+  <text x="165" y="100" font-weight="bold">No undo, no redo</text>
+  <text x="165" y="126" font-size="13" fill="#333">Nothing uncommitted reaches disk,</text>
+  <text x="165" y="146" font-size="13" fill="#333">everything committed was flushed.</text>
+  <text x="165" y="176" font-size="13" fill="#333">Easy, but the write set must fit in</text>
+  <text x="165" y="196" font-size="13" fill="#333">RAM and commits are slow.</text>
+
+  <rect x="470" y="70" width="300" height="150" rx="8" fill="#ffffff" stroke="#bbb"/>
+  <text x="485" y="100" font-weight="bold">Undo only</text>
+  <text x="485" y="126" font-size="13" fill="#333">Uncommitted data can leak to disk,</text>
+  <text x="485" y="146" font-size="13" fill="#333">so we must be able to take it back.</text>
+  <text x="485" y="176" font-size="13" fill="#333">Commit still flushes every page,</text>
+  <text x="485" y="196" font-size="13" fill="#333">so it stays slow.</text>
+
+  <rect x="150" y="240" width="300" height="150" rx="8" fill="#ffffff" stroke="#bbb"/>
+  <text x="165" y="270" font-weight="bold">Redo only</text>
+  <text x="165" y="296" font-size="13" fill="#333">Committed pages may not be on disk</text>
+  <text x="165" y="316" font-size="13" fill="#333">yet, so we must be able to replay.</text>
+  <text x="165" y="346" font-size="13" fill="#333">Memory-bound: uncommitted pages</text>
+  <text x="165" y="366" font-size="13" fill="#333">can never be evicted.</text>
+
+  <rect x="470" y="240" width="300" height="150" rx="8" fill="#e3f6e3" stroke="#2f8f4e" stroke-width="2"/>
+  <text x="485" y="270" font-weight="bold" fill="#1f6b37">Undo and redo (WAL, ARIES)</text>
+  <text x="485" y="296" font-size="13" fill="#333">Fastest while running, slowest to</text>
+  <text x="485" y="316" font-size="13" fill="#333">recover. Needs a log for both.</text>
+  <text x="485" y="346" font-size="13" fill="#333">What almost every DBMS actually</text>
+  <text x="485" y="366" font-size="13" fill="#333">uses.</text>
+</svg>

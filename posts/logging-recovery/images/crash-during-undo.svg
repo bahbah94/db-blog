@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 310" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b03a2e"/></marker>
+  </defs>
+
+  <!-- undoNext arcs -->
+  <path d="M646,110 Q478,40 310,110" fill="none" stroke="#b03a2e" stroke-width="2" marker-end="url(#r)"/>
+  <text x="478" y="66" text-anchor="middle" fill="#b03a2e">undoNext = 15</text>
+  <path d="M753,110 Q490,-40 226,110" fill="none" stroke="#b03a2e" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <text x="490" y="30" text-anchor="middle" fill="#b03a2e">undoNext = 14 (T2 BEGIN, done)</text>
+
+  <!-- normal operation -->
+  <rect x="20" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="58" y="132" text-anchor="middle" font-weight="bold">12</text><text x="58" y="150" text-anchor="middle">T1 BEGIN</text>
+  <rect x="104" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="142" y="132" text-anchor="middle" font-weight="bold">13</text><text x="142" y="150" text-anchor="middle">T1 A 5→6</text>
+  <rect x="188" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="226" y="132" text-anchor="middle" font-weight="bold">14</text><text x="226" y="150" text-anchor="middle">T2 BEGIN</text>
+  <rect x="272" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="310" y="132" text-anchor="middle" font-weight="bold">15</text><text x="310" y="150" text-anchor="middle">T2 B 1→2</text>
+  <rect x="356" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="394" y="132" text-anchor="middle" font-weight="bold">16</text><text x="394" y="150" text-anchor="middle">T1 COMMIT</text>
+  <rect x="440" y="110" width="76" height="56" rx="4" fill="#fff" stroke="#888"/><text x="478" y="132" text-anchor="middle" font-weight="bold">17</text><text x="478" y="150" text-anchor="middle">T2 C 7→8</text>
+
+  <!-- recovery #1 -->
+  <rect x="524" y="110" width="76" height="56" rx="4" fill="#fde8e6" stroke="#b03a2e"/><text x="562" y="132" text-anchor="middle" font-weight="bold">18</text><text x="562" y="150" text-anchor="middle">T1 TXN-END</text>
+  <rect x="608" y="110" width="76" height="56" rx="4" fill="#fde8e6" stroke="#b03a2e" stroke-width="2"/><text x="646" y="128" text-anchor="middle" font-weight="bold">19 CLR-17</text><text x="646" y="144" text-anchor="middle">C 8→7</text>
+
+  <!-- crash -->
+  <line x1="700" y1="96" x2="700" y2="180" stroke="#b03a2e" stroke-width="4"/>
+  <text x="700" y="198" text-anchor="middle" font-weight="bold" fill="#b03a2e">CRASH #2</text>
+
+  <!-- recovery #2 -->
+  <rect x="715" y="110" width="76" height="56" rx="4" fill="#e3f6e3" stroke="#2f8f4e" stroke-width="2"/><text x="753" y="128" text-anchor="middle" font-weight="bold">20 CLR-15</text><text x="753" y="144" text-anchor="middle">B 2→1</text>
+  <rect x="799" y="110" width="76" height="56" rx="4" fill="#e3f6e3" stroke="#2f8f4e"/><text x="837" y="132" text-anchor="middle" font-weight="bold">21</text><text x="837" y="150" text-anchor="middle">T2 TXN-END</text>
+
+  <text x="268" y="196" text-anchor="middle" fill="#555">normal operation (crash #1 right after 17)</text>
+  <text x="604" y="196" text-anchor="middle" fill="#b03a2e" font-size="11"> </text>
+  <text x="604" y="214" text-anchor="middle" fill="#b03a2e">recovery #1</text>
+  <text x="795" y="214" text-anchor="middle" fill="#2f8f4e">recovery #2</text>
+
+  <text x="450" y="260" text-anchor="middle" fill="#444">Recovery #2 redoes 13 to 19 (including the CLR), then undo finds 19 is a CLR and jumps straight to 15.</text>
+  <text x="450" y="280" text-anchor="middle" fill="#444">The change at 17 is not undone twice, and each crash only costs us a bit of repeated work.</text>
+</svg>
