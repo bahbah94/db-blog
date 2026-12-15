@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 420" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+  </defs>
+
+  <rect x="20" y="16" width="780" height="180" rx="8" fill="#f4f8ff" stroke="#9ab4d8"/>
+  <text x="36" y="38" font-weight="bold" fill="#456">Memory (volatile)</text>
+
+  <rect x="50" y="56" width="330" height="124" rx="6" fill="#fff" stroke="#999"/>
+  <text x="62" y="76" font-weight="bold">Buffer pool</text>
+  <rect x="66" y="90" width="140" height="70" rx="4" fill="#fff3cd" stroke="#c9a93a"/>
+  <text x="136" y="116" text-anchor="middle">page X (dirty)</text>
+  <text x="136" y="138" text-anchor="middle" font-family="Menlo, monospace" font-size="12">pageLSN = 4</text>
+  <rect x="224" y="90" width="140" height="70" rx="4" fill="#fff3cd" stroke="#c9a93a"/>
+  <text x="294" y="116" text-anchor="middle">page Y (dirty)</text>
+  <text x="294" y="138" text-anchor="middle" font-family="Menlo, monospace" font-size="12">pageLSN = 7</text>
+
+  <rect x="440" y="56" width="340" height="124" rx="6" fill="#fff" stroke="#999"/>
+  <text x="452" y="76" font-weight="bold">WAL buffer (tail of the log)</text>
+  <rect x="456" y="90" width="48" height="34" fill="#eee" stroke="#aaa"/><text x="480" y="112" text-anchor="middle">4</text>
+  <rect x="510" y="90" width="48" height="34" fill="#eee" stroke="#aaa"/><text x="534" y="112" text-anchor="middle">5</text>
+  <rect x="564" y="90" width="48" height="34" fill="#fff3cd" stroke="#c9a93a"/><text x="588" y="112" text-anchor="middle">6</text>
+  <rect x="618" y="90" width="48" height="34" fill="#fff3cd" stroke="#c9a93a"/><text x="642" y="112" text-anchor="middle">7</text>
+  <rect x="672" y="90" width="48" height="34" fill="#fff3cd" stroke="#c9a93a"/><text x="696" y="112" text-anchor="middle">8</text>
+  <text x="456" y="150" font-size="12" fill="#555">grey = already on disk, yellow = memory only</text>
+  <text x="456" y="168" font-size="12" font-family="Menlo, monospace" fill="#b03a2e">flushedLSN = 5</text>
+
+  <line x1="380" y1="118" x2="440" y2="118" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="410" cy="100" r="10" fill="#444"/><text x="410" y="104" text-anchor="middle" fill="#fff" font-size="12">1</text>
+
+  <rect x="20" y="250" width="780" height="150" rx="8" fill="#fdf6ec" stroke="#d8b98a"/>
+  <text x="36" y="272" font-weight="bold" fill="#765">Disk (stable)</text>
+
+  <rect x="50" y="296" width="330" height="80" rx="6" fill="#fff" stroke="#999"/>
+  <text x="62" y="316" font-weight="bold">Data pages</text>
+  <text x="62" y="338" font-size="12" fill="#555">random writes, whenever a page is</text>
+  <text x="62" y="356" font-size="12" fill="#555">evicted or flushed in the background</text>
+
+  <rect x="440" y="296" width="340" height="80" rx="6" fill="#fff" stroke="#999"/>
+  <text x="452" y="316" font-weight="bold">Log file</text>
+  <text x="452" y="338" font-size="12" fill="#555">append-only, sequential writes,</text>
+  <text x="452" y="356" font-size="12" fill="#555">holds records 1 to 5 so far</text>
+
+  <line x1="610" y1="180" x2="610" y2="296" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="610" cy="222" r="10" fill="#444"/><text x="610" y="226" text-anchor="middle" fill="#fff" font-size="12">2</text>
+  <text x="626" y="226" font-size="12" fill="#333">flush at COMMIT, or when full</text>
+
+  <line x1="136" y1="180" x2="136" y2="296" stroke="#2f8f4e" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="136" cy="222" r="10" fill="#2f8f4e"/><text x="136" y="226" text-anchor="middle" fill="#fff" font-size="12">3</text>
+  <text x="152" y="222" font-size="12" fill="#1f6b37">page X: 4 ≤ 5, may be written</text>
+
+  <line x1="294" y1="180" x2="294" y2="250" stroke="#b03a2e" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="304" y="244" font-size="12" fill="#b03a2e">page Y: 7 &gt; 5, blocked</text>
+  <text x="304" y="260" font-size="12" fill="#b03a2e">until the log catches up</text>
+</svg>

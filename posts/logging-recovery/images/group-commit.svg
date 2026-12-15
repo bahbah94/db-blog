@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 310" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+  </defs>
+  <text x="425" y="30" text-anchor="middle" font-weight="bold" fill="#555">WAL buffer in memory: records from different transactions interleave</text>
+
+  <rect x="30" y="56" width="92" height="50" rx="4" fill="#dbe9ff" stroke="#6b8fc7"/><text x="76" y="86" text-anchor="middle">T1 BEGIN</text>
+  <rect x="128" y="56" width="92" height="50" rx="4" fill="#dbe9ff" stroke="#6b8fc7"/><text x="174" y="86" text-anchor="middle">T1 W(A)</text>
+  <rect x="226" y="56" width="92" height="50" rx="4" fill="#dbe9ff" stroke="#6b8fc7"/><text x="272" y="86" text-anchor="middle">T1 W(B)</text>
+  <rect x="324" y="56" width="92" height="50" rx="4" fill="#ffe9cc" stroke="#d6a25a"/><text x="370" y="86" text-anchor="middle">T2 BEGIN</text>
+  <rect x="422" y="56" width="92" height="50" rx="4" fill="#ffe9cc" stroke="#d6a25a"/><text x="468" y="86" text-anchor="middle">T2 W(C)</text>
+  <rect x="520" y="56" width="92" height="50" rx="4" fill="#ffe9cc" stroke="#d6a25a"/><text x="566" y="86" text-anchor="middle">T2 W(D)</text>
+  <rect x="618" y="56" width="92" height="50" rx="4" fill="#dbe9ff" stroke="#6b8fc7" stroke-width="2"/><text x="664" y="86" text-anchor="middle">T1 COMMIT</text>
+  <rect x="716" y="56" width="92" height="50" rx="4" fill="#ffe9cc" stroke="#d6a25a" stroke-width="2"/><text x="762" y="86" text-anchor="middle">T2 COMMIT</text>
+
+  <path d="M30,122 L30,132 L808,132 L808,122" fill="none" stroke="#777" stroke-width="1.5"/>
+  <line x1="419" y1="132" x2="419" y2="176" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="289" y="180" width="260" height="44" rx="6" fill="#fdf6ec" stroke="#d8b98a" stroke-width="2"/>
+  <text x="419" y="207" text-anchor="middle" font-weight="bold">one sequential write + fsync</text>
+
+  <text x="425" y="254" text-anchor="middle" font-size="12" fill="#444">Triggered when the buffer fills up, or after a short timeout (the slides give 5 ms as an example).</text>
+  <text x="425" y="274" text-anchor="middle" font-size="12" fill="#444">Both commits are acknowledged only after this one write returns.</text>
+  <text x="425" y="294" text-anchor="middle" font-size="12" fill="#777">Cost: the first committer waits a little. Gain: one fsync pays for many transactions.</text>
+</svg>

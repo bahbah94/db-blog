@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 310" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+  </defs>
+
+  <path d="M160,52 L160,42 L670,42 L670,52" fill="none" stroke="#777" stroke-width="1.5"/>
+  <text x="415" y="30" text-anchor="middle" fill="#555">checkpoint is being taken, transactions keep running</text>
+
+  <rect x="30" y="70" width="120" height="56" rx="4" fill="#fff" stroke="#888"/>
+  <text x="90" y="92" text-anchor="middle" font-weight="bold">005</text><text x="90" y="110" text-anchor="middle">T2: C→P22</text>
+
+  <rect x="160" y="70" width="120" height="56" rx="4" fill="#e8f0ff" stroke="#6b8fc7" stroke-width="2"/>
+  <text x="220" y="92" text-anchor="middle" font-weight="bold">007</text><text x="220" y="110" text-anchor="middle">CHECKPOINT-BEGIN</text>
+
+  <rect x="290" y="70" width="120" height="56" rx="4" fill="#fff" stroke="#888"/>
+  <text x="350" y="92" text-anchor="middle" font-weight="bold">008</text><text x="350" y="110" text-anchor="middle">T3 BEGIN</text>
+
+  <rect x="420" y="70" width="120" height="56" rx="4" fill="#fff" stroke="#888"/>
+  <text x="480" y="92" text-anchor="middle" font-weight="bold">009</text><text x="480" y="110" text-anchor="middle">T2: A→P11</text>
+
+  <rect x="550" y="70" width="120" height="56" rx="4" fill="#e8f0ff" stroke="#6b8fc7" stroke-width="2"/>
+  <text x="610" y="92" text-anchor="middle" font-weight="bold">010</text><text x="610" y="110" text-anchor="middle">CHECKPOINT-END</text>
+
+  <rect x="680" y="70" width="120" height="56" rx="4" fill="#fff" stroke="#888"/>
+  <text x="740" y="92" text-anchor="middle" font-weight="bold">011</text><text x="740" y="110" text-anchor="middle">T2 COMMIT</text>
+
+  <rect x="60" y="196" width="220" height="44" rx="6" fill="#fdf6ec" stroke="#d8b98a" stroke-width="2"/>
+  <text x="170" y="216" text-anchor="middle" font-weight="bold">MasterRecord (on disk)</text>
+  <text x="170" y="232" text-anchor="middle">points at LSN 007</text>
+  <line x1="190" y1="196" x2="220" y2="128" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="480" y="196" width="260" height="44" rx="6" fill="#fff" stroke="#6b8fc7" stroke-width="2"/>
+  <text x="610" y="216" text-anchor="middle" font-family="Menlo, monospace">ATT = {T2}</text>
+  <text x="610" y="232" text-anchor="middle" font-family="Menlo, monospace">DPT = {P22}</text>
+  <line x1="610" y1="196" x2="610" y2="128" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <text x="420" y="272" text-anchor="middle" fill="#444">ATT and DPT describe the world as of CHECKPOINT-BEGIN, so T3 (started afterwards) is not in the ATT.</text>
+  <text x="420" y="292" text-anchor="middle" fill="#444">No dirty pages are forced out. The record just says which ones were dirty.</text>
+</svg>
